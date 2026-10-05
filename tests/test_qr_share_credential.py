@@ -42,6 +42,11 @@ HOST_ONLY_PREFIXES = (
     "/api/desktop",
     "/api/admin",
     "/api/audit",
+    # S1-02 (F92a): the export zips data/ and env.local; netie and input-notes are
+    # account and keystroke surfaces. All three were open to any joined guest.
+    "/api/export",
+    "/api/input-notes",
+    "/api/netie",
 )
 
 

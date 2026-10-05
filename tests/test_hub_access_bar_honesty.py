@@ -52,7 +52,13 @@ class HubAccessBarHonestyStaticTest(unittest.TestCase):
         self.assertNotIn("access_level", inspect.getsource(clipdrop._is_host_request))
         # do_DELETE joined these two: it had no host-only gate at all, so a
         # peer could delete under a prefix the same peer could not read.
-        for meth in (clipdrop.Handler.do_GET, clipdrop.Handler.do_POST, clipdrop.Handler.do_DELETE):
+        # do_PATCH joined them in S1-02 (F92a): it ran _auth_ok and nothing else.
+        for meth in (
+            clipdrop.Handler.do_GET,
+            clipdrop.Handler.do_POST,
+            clipdrop.Handler.do_PATCH,
+            clipdrop.Handler.do_DELETE,
+        ):
             src = inspect.getsource(meth)
             gate_lines = [
                 line
@@ -65,7 +71,11 @@ class HubAccessBarHonestyStaticTest(unittest.TestCase):
 
     def test_host_only_prefixes_stay_closed(self):
         self.assertIn("/api/rag", clipdrop._HOST_ONLY_PREFIXES)
-        self.assertEqual(len(clipdrop._HOST_ONLY_PREFIXES), 17)
+        # 17 until S1-02 (F92a) added /api/export, /api/input-notes and /api/netie.
+        # A guest holding a join token reached all three before that.
+        for prefix in ("/api/export", "/api/input-notes", "/api/netie"):
+            self.assertIn(prefix, clipdrop._HOST_ONLY_PREFIXES)
+        self.assertEqual(len(clipdrop._HOST_ONLY_PREFIXES), 20)
 
     def test_min_tests_stays_380(self):
         wf = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")

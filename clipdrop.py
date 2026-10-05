@@ -992,11 +992,46 @@ _HOST_ONLY_PREFIXES: tuple[str, ...] = (
     "/api/desktop",     # computer-use observe/plan/click/type (host PC only)
     "/api/admin",       # admin dashboard data (covers /api/admin[/*])
     "/api/audit",       # audit trail (covers /api/audit[/*])
+    # S1-02 / F92a: a joined guest holds a valid token but must not reach these.
+    # _auth_ok returns True for every /api/netie/*, so this prefix is the only guard.
+    "/api/export",      # config export: zips all of data/ plus env.local (and the history md)
+    "/api/input-notes", # system-wide keystroke recorder: start/stop/append/read
+    "/api/netie",       # Netie account read / relink / logout (covers /api/netie/account)
 )
+
+# Routes whose READ stays open to a token holder (the plan chip polls GET /api/license)
+# but whose WRITE is host-only. A prefix cannot say that, so it is method-aware.
+_HOST_ONLY_WRITE_PATHS: frozenset[str] = frozenset({"/api/license"})
+_WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
 def _is_host_only_path(path: str) -> bool:
     return any(path == p or path.startswith(p) for p in _HOST_ONLY_PREFIXES)
+
+
+def _is_host_only_write(method: str, path: str) -> bool:
+    return (method or "").upper() in _WRITE_METHODS and path in _HOST_ONLY_WRITE_PATHS
+
+
+# /data/ is the upload store the UI links to (files/<day>/<id>.<ext>, thumbs/<id>.jpg;
+# see save_file). It is also where every credential, join code, passcode hash, licence,
+# audit trail and SQLite file lives, one level up or in a sibling folder. A guest gets
+# the two upload folders and nothing else; the host keeps the whole tree.
+_GUEST_DATA_DIRS = frozenset({"files", "thumbs"})
+
+
+def _guest_may_read_data(real: Path, data_root: Path) -> bool:
+    """Decide on the resolved path, never on the spelling the caller used.
+
+    Resolving first means case (FILES), a trailing dot, an 8.3 short name or a junction
+    cannot turn a root-level state file into something that looks like an upload. A
+    root-level file has fewer than two parts, so it is refused whatever it is called.
+    """
+    try:
+        parts = real.relative_to(data_root).parts
+    except (ValueError, OSError):
+        return False
+    return len(parts) >= 2 and parts[0].lower() in _GUEST_DATA_DIRS
 
 
 # HOST-DEMO-02 / F8a: non-local clients must complete POST /api/establish before
@@ -1063,7 +1098,7 @@ def _forwarded_client_ip(headers, direct_ip: str) -> str | None:
     # us: cloudflared sets CF-Connecting-IP, localtunnel sets X-Forwarded-For and
     # touches nothing Cloudflare-shaped, and serveo/localhost.run are raw ssh
     # forwards that set neither. So a caller could send CF-Connecting-IP: 127.0.0.1
-    # and _is_local_host() would hand a remote peer all 17 _HOST_ONLY_PREFIXES,
+    # and _is_local_host() would hand a remote peer every _HOST_ONLY_PREFIXES entry,
     # /api/terminal/ and /api/fs/ included. Verified against a live loca.lt tunnel:
     # GET /api/audit returned 403 bare and 200 with that one header.
     # A request that arrived over a tunnel is remote by definition, so a forwarded
@@ -3687,7 +3722,12 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/auth/status":
             if app_auth:
-                return self._json(200, app_auth.status())
+                st = app_auth.status()
+                # Stays open so a phone can name the lock, but the host's email is
+                # the host's, not the guest's. Omit the key rather than blank it.
+                if not _is_host_request(self.headers, self.client_address[0]):
+                    st = {k: v for k, v in st.items() if k != "host_email"}
+                return self._json(200, st)
             return self._json(200, {"initialized": False, "needs_auth": False})
 
         if path == "/api/audit":
@@ -3966,6 +4006,20 @@ class Handler(BaseHTTPRequestHandler):
             p = db.FILES.parent / rel
             if not p.is_file():
                 p = DATA_DIR / rel
+            # S1-02: decide before the existence check so a guest cannot tell a
+            # present credential file (403) from an absent one (404).
+            if not _is_host_request(self.headers, self.client_address[0]):
+                try:
+                    real = p.resolve()
+                except OSError:
+                    real = p
+                if not _guest_may_read_data(real, data_root):
+                    try:
+                        if app_audit:
+                            app_audit.log("data_denied", ip=ip, detail=rel[:200], ok=False)
+                    except Exception:
+                        pass
+                    return self._json(403, {"error": "host only"})
             if not p.is_file():
                 return self._json(404, {"error": "missing"})
             # Containment guard: absolute / drive-relative names must not
@@ -4867,7 +4921,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not self._auth_ok(path) and not path.startswith("/api/auth/"):
             return self._json(401, {"error": "auth required", "auth": True})
-        if _is_host_only_path(path) and not _is_host_request(self.headers, self.client_address[0]):
+        if (_is_host_only_path(path) or _is_host_only_write(self.command, path)) and not _is_host_request(self.headers, self.client_address[0]):
             return self._json(403, {"error": "host only"})
         if path == "/api/establish":
             return self._handle_establish()
@@ -7320,8 +7374,17 @@ class Handler(BaseHTTPRequestHandler):
     def do_PATCH(self):
         path = urlparse(self.path).path
         ip = self._client_ip()
+        # Same three gates as do_POST/do_DELETE, in the same order. PATCH ran _auth_ok
+        # alone, so with no passcode a phone could rename, archive and re-home chats
+        # (and pin agents) without S1, the host-only list or a handshake.
+        if not self._s1_ok(path):
+            return
         if not self._auth_ok(path):
             return self._json(401, {"error": "auth required", "auth": True})
+        if (_is_host_only_path(path) or _is_host_only_write(self.command, path)) and not _is_host_request(self.headers, self.client_address[0]):
+            return self._json(403, {"error": "host only"})
+        if not self._establish_ok(path):
+            return
         raw = self._body() or b"{}"
         try:
             body = json.loads(raw.decode("utf-8") or "{}")
@@ -7399,7 +7462,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(401, {"error": "auth required", "auth": True})
         # do_GET and do_POST both carry this gate; DELETE did not, so a peer
         # could delete under a host-only prefix it was not allowed to read.
-        if _is_host_only_path(path) and not _is_host_request(self.headers, self.client_address[0]):
+        if (_is_host_only_path(path) or _is_host_only_write(self.command, path)) and not _is_host_request(self.headers, self.client_address[0]):
             return self._json(403, {"error": "host only"})
         if path == "/api/messages":
             # Bulk clear wipes every message for everyone — host action only.
