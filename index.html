@@ -197,7 +197,9 @@ body{background:var(--bg)}
 }
 /* Phone only: drawer + dim backdrop (desktop must never trap behind a black sheet) */
 @media(max-width:760px){
-  .app,.app.side-collapsed,.app.no-connect,.app.side-collapsed.no-connect{grid-template-columns:1fr}
+  /* .app.app lifts specificity above the unscoped .app.no-connect{...var(--side) 1fr} further down (SHELL-04) */
+  .app.app,.app.app.side-collapsed,.app.app.no-connect,.app.app.side-collapsed.no-connect{grid-template-columns:1fr}
+  .app>.main{grid-column:1}
   .connect-col{
     display:none;position:fixed;right:0;top:var(--topbar-h);bottom:0;width:min(92vw,320px);z-index:95;
     transform:translateX(105%);box-shadow:-8px 0 24px rgba(0,0,0,.28);
