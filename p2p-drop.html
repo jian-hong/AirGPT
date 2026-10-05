@@ -48,6 +48,7 @@
     .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;margin-top:12px}
     .tile{border:0;padding:0;border-radius:16px;overflow:hidden;aspect-ratio:1;cursor:pointer;background:#111827}
     .tile img{width:100%;height:100%;object-fit:cover;display:block}
+    .tile.blocked{cursor:not-allowed;color:var(--muted);font-size:.8rem;padding:8px}
     .toast{
       position:fixed;left:50%;top:16px;transform:translateX(-50%) translateY(-120%);
       background:rgba(17,24,39,.95);border:1px solid var(--stroke);padding:10px 14px;border-radius:12px;
@@ -122,17 +123,41 @@
       return (s || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24);
     }
 
+    // Everything a peer sends (name, dataUrl) is untrusted. It is only ever
+    // applied through DOM properties, never through innerHTML or string markup.
+    const IMAGE_DATA_URL = /^data:image\/[a-z0-9.+-]+[;,]/i;
+
+    function safeFileName(name, fallback) {
+      const s = (typeof name === 'string' ? name : '')
+        .replace(/[\p{Cc}\p{Cf}\\/]/gu, '_')
+        .replace(/^\.+/, '')
+        .trim()
+        .slice(0, 120);
+      return s || fallback;
+    }
+
     function addThumb(dataUrl, name) {
+      const label = safeFileName(name, 'photo.jpg');
       const btn = document.createElement('button');
       btn.className = 'tile';
       btn.type = 'button';
-      btn.innerHTML = `<img src="${dataUrl}" alt="${name}">`;
-      btn.onclick = () => {
-        const a = document.createElement('a');
-        a.href = dataUrl;
-        a.download = name || 'photo.jpg';
-        a.click();
-      };
+      if (typeof dataUrl === 'string' && IMAGE_DATA_URL.test(dataUrl)) {
+        const img = document.createElement('img');
+        img.alt = label;
+        img.src = dataUrl;
+        btn.appendChild(img);
+        btn.onclick = () => {
+          const a = document.createElement('a');
+          a.href = dataUrl;
+          a.download = label;
+          a.click();
+        };
+      } else {
+        btn.classList.add('blocked');
+        btn.disabled = true;
+        btn.title = label;
+        btn.textContent = 'Not an image';
+      }
       grid.prepend(btn);
     }
 
