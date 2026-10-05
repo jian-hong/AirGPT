@@ -3,8 +3,12 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import random
 import re
+import socket
+import threading
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Iterator
@@ -66,6 +70,131 @@ CHAT_MAX_TOKENS = 1024
 FOLLOWUP_MAX_TOKENS = 1024
 VISION_MAX_TOKENS = 2048
 REASONER_MAX_TOKENS = 4096
+# The reasoner call has its own timeout. It used to inherit _http_post's 12 s default,
+# too short for a thinking pass and, with no handler, fatal to a finished draft.
+# The 45 s is urllib's per-read IDLE timeout, not a wall-clock bound: DeepSeek keeps the
+# connection alive with empty lines while it waits (api-docs.deepseek.com/quick_start/
+# rate_limit, "Request Keep-Alive Mechanism"; it closes after 10 min without inference),
+# so a slow pass can run well past 45 s in total. The real bound is REASONER_DEADLINE_S.
+REASONER_TIMEOUT_S = 45
+# Wall-clock deadline for the whole reasoner call (MODEL-02: "its own bounded timeout").
+# The call runs on a worker thread and the caller stops waiting at the deadline; see
+# _call_with_deadline. Override with AIRGPT_REASONER_DEADLINE_S (1..600 s, else ignored).
+REASONER_DEADLINE_S = 90
+# Cooldown label for the reasoner hop. Not a model id: the chat hop and the reasoner
+# can name the same model (thinking is a request flag), so they need separate keys.
+REASONER_HOP_LABEL = "deepseek-thinking"
+
+# DeepSeek ids for the direct cascade (EPIC-D13 MODEL-01). Checked 2026-10-06 against
+# DeepSeek's own docs, not a second-hand audit:
+#   https://api-docs.deepseek.com/quick_start/pricing  (Models & Pricing)
+#   https://api-docs.deepseek.com/updates              (Change Log)
+#   https://api-docs.deepseek.com/guides/thinking_mode (Thinking Mode)
+# - deepseek-chat and deepseek-reasoner were announced for discontinuation on
+#   2026-07-24 (Change Log, V4 entry); they are not listed any more. Until then they
+#   were the non-thinking and thinking modes of deepseek-v4-flash.
+# - Live ids: `deepseek-flash` (DeepSeek-V4.1-Flash) and `deepseek-v4-pro` (the
+#   2026-09-10 Change Log keeps Pro in service after 2026-09-14).
+#   `deepseek-v4-flash` (which OpenVault's providers.py still lists) is a retired
+#   name the API only routes to V4.1-Flash "temporarily" (Change Log 2026-09-10).
+# - There is no separate reasoner id. Thinking is a request parameter,
+#   {"thinking": {"type": "enabled"|"disabled"}}, and it is ON by default. So the
+#   chat hop sends "disabled" (the old deepseek-chat was the non-thinking mode) and
+#   the reasoner hop sends "enabled" plus reasoning_effort.
+# - Not verified live: no DeepSeek key was used to call the API. The ids above are what
+#   the docs say, not what a request proved.
+# Override either with AIRGPT_DEEPSEEK_CHAT_MODEL / AIRGPT_DEEPSEEK_REASONER_MODEL
+# (env.local or process env) when DeepSeek renames again. Resolve through
+# _deepseek_model(); never write the literal at a call site.
+DEEPSEEK_CHAT_MODEL = "deepseek-flash"
+DEEPSEEK_REASONER_MODEL = "deepseek-flash"
+DEEPSEEK_CHAT_URL = "https://api.deepseek.com/v1/chat/completions"
+_DEEPSEEK_ENV = {
+    "chat": ("AIRGPT_DEEPSEEK_CHAT_MODEL", DEEPSEEK_CHAT_MODEL),
+    "reasoner": ("AIRGPT_DEEPSEEK_REASONER_MODEL", DEEPSEEK_REASONER_MODEL),
+}
+_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$")
+
+# OpenRouter Gemini id, shared by the chat cascade and the vision lane. The vision
+# lane kept `google/gemini-2.0-flash-001` after the cascade dropped it as retired;
+# OpenRouter's /api/v1/models no longer lists it (checked 2026-10-06). The cascade's
+# previous pin, `google/gemini-2.5-flash`, is listed with expiration_date 2026-10-20,
+# so this is the non-preview, non-expiring flash-lite at the same input price.
+# Override with AIRGPT_OPENROUTER_GEMINI_MODEL.
+OPENROUTER_GEMINI_MODEL = "google/gemini-3.5-flash-lite"
+
+
+def _model_id_override(name: str, default: str, env: dict | None = None) -> str:
+    """`default` unless env.local / the process env sets `name` to a plausible model id."""
+    import os
+
+    src = env if env is not None else load_env()
+    raw = str(src.get(name) or os.environ.get(name) or "").strip()
+    return raw if raw and _MODEL_ID_RE.match(raw) else default
+
+
+def _deepseek_model(role: str, env: dict | None = None) -> str:
+    """The DeepSeek id for `role` ("chat" or "reasoner"), env override applied."""
+    name, default = _DEEPSEEK_ENV[role]
+    return _model_id_override(name, default, env)
+
+
+def _openrouter_gemini_model(env: dict | None = None) -> str:
+    return _model_id_override("AIRGPT_OPENROUTER_GEMINI_MODEL", OPENROUTER_GEMINI_MODEL, env)
+
+
+def _reasoner_deadline(env: dict | None = None) -> float:
+    """Wall-clock seconds the reasoner call may take: env override if sane, else the constant."""
+    import os
+
+    src = env if env is not None else load_env()
+    raw = str(src.get("AIRGPT_REASONER_DEADLINE_S") or os.environ.get("AIRGPT_REASONER_DEADLINE_S") or "").strip()
+    try:
+        v = float(raw)
+    except ValueError:
+        v = math.nan
+    if math.isfinite(v) and 1.0 <= v <= 600.0:
+        return v
+    base = float(REASONER_DEADLINE_S)
+    return base if math.isfinite(base) and base > 0 else 90.0
+
+
+def _call_with_deadline(fn, deadline_s: float, *, name: str = "airgpt-deadline"):
+    """Run `fn()` on a daemon thread and wait at most `deadline_s` wall-clock seconds.
+
+    Returns fn's result, re-raises fn's exception, or raises TimeoutError at the
+    deadline. On timeout the worker is ABANDONED, not killed (a blocked socket cannot be
+    interrupted): it finishes whenever it finishes, and whatever it produces is dropped
+    under a lock the caller closed first, so a late result or exception can never reach
+    the caller, mutate anything it returned, or print a traceback. The worker touches no
+    shared state of its own: cooldowns are set by the caller from the TimeoutError.
+    """
+    lock = threading.Lock()
+    done = threading.Event()
+    box: dict = {"finished": False, "abandoned": False, "value": None, "error": None}
+
+    def worker() -> None:
+        try:
+            value, error = fn(), None
+        except BaseException as e:  # noqa: BLE001 - nothing may escape a daemon thread
+            value, error = None, e
+        with lock:
+            if box["abandoned"]:
+                return  # caller already gave up: drop it
+            box.update(finished=True, value=value, error=error)
+        done.set()
+
+    threading.Thread(target=worker, name=name, daemon=True).start()
+    if not done.wait(deadline_s):
+        with lock:
+            if not box["finished"]:
+                box["abandoned"] = True
+                raise TimeoutError(f"no answer within the {deadline_s:g}s wall-clock deadline")
+    if box["error"] is not None:
+        raise box["error"]
+    return box["value"]
+
+
 FOLLOWUP_CACHE_CHARS = 4000
 FOLLOWUP_PRIOR_CHARS = 1500
 IMAGE_MAX_EDGE = 1280
@@ -622,7 +751,7 @@ def _cheap_llm(prompt: str, system: str = "", *, max_tokens: int = ROUTER_MAX_TO
             if text:
                 return text, "gemini-2.0-flash"
         except Exception as e:
-            _provider_mark_fail("google", str(e)[:120], seconds=60)
+            _fail_hop("google", e, secrets=(google_key,), seconds=60)
     sea = env.get("SEA_LION_API_KEY") or env.get("SEA_LION_API_KEY_SISWA", "")
     if sea:
         try:
@@ -647,11 +776,39 @@ def _cheap_llm(prompt: str, system: str = "", *, max_tokens: int = ROUTER_MAX_TO
 
 # Skip recently-failed providers so one dead key doesn't burn the whole reply window
 _provider_cooldown: dict[str, float] = {}
+# Why each label is cooling: the last classified {code, message}. Without it a later
+# turn that skips the hop could only say "(cooldown)", and a bad key read as "nothing
+# could be tried" for the next three minutes. Messages are stored redacted.
+_provider_last_fail: dict[str, dict] = {}
 
 
 def _provider_hot(label: str) -> bool:
     import time
     return time.monotonic() < float(_provider_cooldown.get(label, 0))
+
+
+def _fmt_countdown(seconds: float) -> str:
+    """`2:41` for a cooldown with 161 s left. Safe for any float, NaN and inf included."""
+    try:
+        s = int(math.ceil(min(max(float(seconds), 0.0), 86400.0)))
+    except (TypeError, ValueError, OverflowError):
+        s = 0
+    return f"{s // 60}:{s % 60:02d}"
+
+
+def _provider_cooling_info(label: str) -> dict | None:
+    """{code, message, remaining} while `label` is on cooldown, else None."""
+    import time
+
+    left = float(_provider_cooldown.get(label, 0)) - time.monotonic()
+    if left <= 0:
+        return None
+    why = _provider_last_fail.get(label) or {}
+    return {
+        "code": why.get("code") or "other",
+        "message": why.get("message") or "unavailable",
+        "remaining": left,
+    }
 
 
 def _retry_after_seconds(exc: Exception) -> float | None:
@@ -661,37 +818,70 @@ def _retry_after_seconds(exc: Exception) -> float | None:
     `x-ratelimit-reset-tokens` like `7.66s`. Guessing a fixed penalty instead of
     reading these turns a 2-second TPM blip into a multi-minute outage.
     """
-    hdrs = getattr(exc, "headers", None)
-    if hdrs is None:
+    return _retry_after_from_headers(getattr(exc, "headers", None))
+
+
+# Longest cooldown a server-stated wait may ask for. Matches the clamp in
+# _provider_mark_fail; applied at parse time so no caller ever sees a nonsense number.
+RETRY_AFTER_MAX_S = 3600.0
+_DURATION_RE = re.compile(r"(\d+(?:\.\d+)?)(ms|h|m|s)")
+_DURATION_UNIT_S = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
+
+
+def _retry_after_from_headers(hdrs) -> float | None:
+    """`_retry_after_seconds` for a bare header mapping.
+
+    Seconds in [0, RETRY_AFTER_MAX_S], or None when the header is absent, unparseable
+    (an HTTP-date is left unhinted), negative or NaN. Infinity and absurdly large
+    values clamp to the maximum. Never raises: this runs inside a hop's except block,
+    so a hostile header must not be able to abort the cascade.
+    """
+    try:
+        if hdrs is None:
+            return None
+        raw = hdrs.get("retry-after") or hdrs.get("Retry-After")
+        if raw is None:
+            raw = hdrs.get("x-ratelimit-reset-tokens") or hdrs.get("x-ratelimit-reset-requests")
+        if raw is None:
+            return None
+        txt = str(raw).strip().lower()
+        try:  # plain seconds: "2"
+            val = float(txt)
+        except ValueError:
+            # Duration form: "2m59.56s", "7.66s", "500ms". Anything else is no hint.
+            parts = _DURATION_RE.findall(txt)
+            if not parts or "".join(n + u for n, u in parts) != txt:
+                return None
+            val = sum(float(n) * _DURATION_UNIT_S[u] for n, u in parts)
+        if math.isnan(val) or val < 0:
+            return None
+        return min(val, RETRY_AFTER_MAX_S) + 0.0  # + 0.0: "-0" becomes 0.0
+    except Exception:
         return None
-    raw = hdrs.get("retry-after") or hdrs.get("Retry-After")
-    if raw is None:
-        raw = hdrs.get("x-ratelimit-reset-tokens") or hdrs.get("x-ratelimit-reset-requests")
-    if raw is None:
-        return None
-    txt = str(raw).strip().lower()
-    try:  # plain seconds: "2"
-        return max(0.0, float(txt))
-    except ValueError:
-        pass
-    total, num = 0.0, ""
-    for ch in txt:  # duration form: "2m59.56s"
-        if ch.isdigit() or ch == ".":
-            num += ch
-            continue
-        if num:
-            total += float(num) * {"m": 60.0, "s": 1.0, "h": 3600.0}.get(ch, 0.0)
-            num = ""
-    return total or None
 
 
 def _provider_mark_fail(
-    label: str, err: str = "", *, seconds: float = 90.0, retry_after: float | None = None
+    label: str,
+    err: str = "",
+    *,
+    seconds: float = 90.0,
+    retry_after: float | None = None,
+    code: str | None = None,
 ) -> None:
     import time
     e = (err or "").lower()
+    if retry_after is not None and not (math.isfinite(retry_after) and retry_after >= 0):
+        retry_after = None  # never trust a bad number into a cooldown
     # Billing / auth / quota — cool longer
     throttled = any(x in e for x in ("402", "403", "401", "429", "quota", "credit", "invalid api"))
+    if code in ("auth", "credit"):
+        # classify_provider_error() already said so; a plain-English message no longer
+        # carries the digits the substring test above looks for. Waiting does not fix
+        # a bad key or an empty account, so ignore any Retry-After and cool long.
+        throttled = True
+        retry_after = None
+    elif code == "rate_limit":
+        throttled = True
     if retry_after is not None:
         # The server told us exactly when it will serve again. Honour that verbatim -
         # never inflate it to the 180s throttle floor below, which is what made a
@@ -701,6 +891,10 @@ def _provider_mark_fail(
     elif throttled:
         seconds = max(seconds, 180.0)
     _provider_cooldown[label] = time.monotonic() + seconds
+    _provider_last_fail[label] = {
+        "code": code or "other",
+        "message": _redact_secrets(err or "unavailable").encode("ascii", "replace").decode("ascii")[:160],
+    }
     # Breadcrumb so "everything died after too many requests" is diagnosable later
     try:
         import crashlog
@@ -708,6 +902,271 @@ def _provider_mark_fail(
                       throttled=throttled, error=(err or "")[:200])
     except Exception:
         pass
+
+
+# --- Provider error classification (EPIC-D13 MODEL-03) ---------------------------------
+# Hops used to record `str(e)[:120]`, so a dead key, an empty account, a rate limit and
+# a timeout all read "HTTP Error 4xx" or "timed out" and the response body (which says
+# which) was never read. One classifier maps (exception, status, body) to a code and a
+# plain sentence; every hop that records a failure goes through it.
+PROVIDER_ERROR_CODES = ("auth", "credit", "rate_limit", "timeout", "other")
+
+_REDACTED = "[redacted]"
+_SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"(?i)\bbearer\s+[^\s\"',;]{6,}"), "Bearer " + _REDACTED),
+    (re.compile(r"(?i)([?&](?:key|api_?key|access_token|token)=)[^&\s\"']+"), r"\1" + _REDACTED),
+    (
+        re.compile(
+            r"(?i)\b((?:x-)?api[ _-]?key|authorization|secret|token|password)([\"']?\s*[:=]\s*[\"']?)[^\s\"',;}]{4,}"
+        ),
+        r"\1\2" + _REDACTED,
+    ),
+    (re.compile(r"\bsk-[^\s\"',;)\]]{4,}"), _REDACTED),
+    (re.compile(r"\bgsk_[^\s\"',;)\]]{4,}"), _REDACTED),
+    (re.compile(r"\bAIza[0-9A-Za-z_\-]{10,}"), _REDACTED),
+    # Anything else that is one long opaque run is more likely a credential than prose.
+    (re.compile(r"\b[A-Za-z0-9_\-]{32,}\b"), _REDACTED),
+)
+
+_CREDIT_HINTS = (
+    "insufficient_quota", "insufficient balance", "insufficient_balance",
+    "insufficient credit", "out of credit", "credit balance is too low", "payment required",
+)
+_AUTH_HINTS = (
+    "api key not valid", "invalid api key", "incorrect api key", "invalid x-api-key",
+    "api_key_invalid", "invalid_api_key", "authentication fails", "missing api key",
+    "no api key",
+)
+
+
+def _redact_secrets(text, secrets=()) -> str:
+    """`text` with credentials removed: exact `secrets` first, then key-shaped strings."""
+    s = str(text or "")
+    for sec in secrets or ():
+        sec = str(sec or "")
+        if len(sec) >= 6:
+            s = s.replace(sec, _REDACTED)
+            quoted = urllib.parse.quote(sec)
+            if quoted != sec:
+                s = s.replace(quoted, _REDACTED)
+    for pat, repl in _SECRET_PATTERNS:
+        s = pat.sub(repl, s)
+    return s
+
+
+def _error_body_text(exc, body) -> str:
+    """The response body as text, read defensively and capped. Never raises."""
+    raw = body
+    if raw is None:
+        rd = getattr(exc, "read", None)
+        if callable(rd):
+            try:
+                raw = rd(4096)
+            except Exception:
+                raw = None
+    if raw is None:
+        return ""
+    if isinstance(raw, dict):
+        try:
+            return json.dumps(raw)[:4096]
+        except Exception:
+            return ""
+    if isinstance(raw, (bytes, bytearray)):
+        raw = bytes(raw).decode("utf-8", "replace")
+    return str(raw)[:4096]
+
+
+def _body_detail(raw: str) -> str:
+    """Human sentence out of an error body: JSON `error.message` or plain text."""
+    t = (raw or "").strip()
+    if not t or t.startswith("<"):  # an HTML error page names no reason
+        return ""
+
+    def dig(obj, depth: int = 0) -> str:
+        if depth > 3:
+            return ""
+        if isinstance(obj, str):
+            return obj
+        if isinstance(obj, list):
+            return dig(obj[0], depth + 1) if obj else ""
+        if isinstance(obj, dict):
+            for k in ("error", "message", "detail", "msg", "error_description"):
+                if k in obj:
+                    got = dig(obj[k], depth + 1)
+                    if got:
+                        return got
+        return ""
+
+    if t[:1] in "{[":
+        try:
+            t = dig(json.loads(t)) or ""
+        except ValueError:
+            pass
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def _is_timeout_exc(exc) -> bool:
+    seen = 0
+    while exc is not None and seen < 4:
+        if isinstance(exc, (TimeoutError, socket.timeout)):
+            return True
+        if "timed out" in str(exc).lower():
+            return True
+        reason = getattr(exc, "reason", None)
+        exc = reason if isinstance(reason, BaseException) and reason is not exc else None
+        seen += 1
+    return False
+
+
+def _fmt_wait(seconds) -> str:
+    """`7s` / `3m`. Total: NaN, inf, negative and non-numbers all give a sane string."""
+    try:
+        v = float(seconds)
+        s = 1 if math.isnan(v) else max(1, math.ceil(min(max(v, 0.0), RETRY_AFTER_MAX_S)))
+    except (TypeError, ValueError, OverflowError):
+        s = 1
+    return f"{s}s" if s < 120 else f"{(s + 59) // 60}m"
+
+
+def classify_provider_error(
+    exc: BaseException | None = None,
+    *,
+    status: int | None = None,
+    body=None,
+    headers=None,
+    secrets=(),
+) -> dict:
+    """Map a failed provider call to `{code, message, status, retry_after}`.
+
+    code is one of PROVIDER_ERROR_CODES: auth (401/403, or a 400 saying the key is bad),
+    credit (402, or a body saying the account is empty), rate_limit (429; `retry_after`
+    seconds when the server sent Retry-After), timeout (no answer in time), other.
+    `message` is one short ASCII sentence with no parentheses (callers wrap it as
+    `label(message)`), with every credential removed: pass the live key(s) in `secrets`
+    to scrub them verbatim, key-shaped strings are scrubbed regardless. `exc` may be an
+    HTTPError (status, headers and body are read from it) or any other exception.
+    """
+    if status is None and exc is not None:
+        for attr in ("code", "status"):
+            v = getattr(exc, attr, None)
+            if isinstance(v, int) and not isinstance(v, bool) and 100 <= v < 600:
+                status = v
+                break
+    if headers is None and exc is not None:
+        headers = getattr(exc, "headers", None)
+    retry_after = _retry_after_from_headers(headers)
+    raw = _error_body_text(exc, body)
+    hint = raw.lower()
+
+    if any(h in hint for h in _CREDIT_HINTS) or status == 402:
+        code = "credit"
+    elif status in (401, 403) or (status == 400 and any(h in hint for h in _AUTH_HINTS)):
+        code = "auth"
+    elif status == 429:
+        code = "rate_limit"
+    elif status in (408, 504) or (status is None and _is_timeout_exc(exc)):
+        code = "timeout"
+    else:
+        code = "other"
+
+    sfx = f", HTTP {status}" if status else ""
+    if code == "auth":
+        msg = "API key invalid or missing" + sfx
+    elif code == "credit":
+        msg = "out of credit, top up the account" + sfx
+    elif code == "rate_limit":
+        msg = "rate limited" + (f", retry in {_fmt_wait(retry_after)}" if retry_after else "") + sfx
+    elif code == "timeout":
+        msg = "timed out" + sfx
+    else:
+        detail = _body_detail(raw)
+        if not detail and exc is not None and not status:
+            detail = str(exc) or type(exc).__name__
+        # Redact BEFORE truncating, so a key cut in half at the limit cannot slip through.
+        detail = _redact_secrets(detail, secrets)[:100]
+        msg = (f"HTTP {status}" if status else "failed") + (f": {detail}" if detail else "")
+    msg = _redact_secrets(msg, secrets).replace("(", "[").replace(")", "]")
+    msg = msg.encode("ascii", "replace").decode("ascii")[:160]
+    return {"code": code, "message": msg, "status": status, "retry_after": retry_after}
+
+
+class ProviderCallError(RuntimeError):
+    """One hop failed; `.info` is its classify_provider_error() result."""
+
+    def __init__(self, label: str, info: dict):
+        self.label = label
+        self.info = info
+        super().__init__(f"{label}: {info['message']}")
+
+
+class AllProvidersFailed(RuntimeError):
+    """Every hop that was tried failed. `str()` keeps the old `No text LLM available` text.
+
+    `ran`: hops that made a call this turn and failed. `cooling`: hops skipped because an
+    earlier failure put them on cooldown, each with that failure's cause and the time
+    left. `skipped`: anything else not tried (no key, not running).
+    """
+
+    def __init__(
+        self,
+        summary: str,
+        *,
+        ran: list[dict],
+        skipped: list[str],
+        cooling: list[dict] | None = None,
+    ):
+        super().__init__(summary)
+        self.ran = ran
+        self.skipped = skipped
+        self.cooling = cooling or []
+
+    def user_message(self) -> str:
+        """Built from the hops that actually ran (plus the cause of any still cooling)."""
+        cool = [
+            f"{c['label']}: {c['message']}, cooling down for {_fmt_countdown(c['remaining'])}"
+            for c in self.cooling
+        ]
+        if self.ran:
+            text = "Model failed - tried " + "; ".join(
+                f"{r['label']}: {r['message']}" for r in self.ran
+            )
+            if cool:
+                text += ". Skipped while cooling down: " + "; ".join(cool)
+        else:
+            text = "Model failed - no provider could be tried: " + (
+                "; ".join(cool + self.skipped) or "none configured"
+            )
+        return text.encode("ascii", "replace").decode("ascii")[:480]
+
+
+def _fail_hop(label: str, exc: BaseException, *, secrets=(), seconds: float = 90.0) -> dict:
+    """Classify `exc`, put `label` on cooldown, return the classification."""
+    info = getattr(exc, "info", None) if isinstance(exc, ProviderCallError) else None
+    if info is None:
+        try:
+            info = classify_provider_error(exc, secrets=secrets)
+        except Exception:
+            # Runs inside a hop's except block: if classifying itself fails the cascade
+            # must still reach the next hop, so degrade to an unclassified failure.
+            info = {"code": "other", "message": "failed", "status": None, "retry_after": None}
+    _provider_mark_fail(
+        label,
+        info["message"],
+        seconds=seconds,
+        retry_after=info["retry_after"],
+        code=info["code"],
+    )
+    return info
+
+
+def _chat_failure_text(exc: BaseException) -> str:
+    """The one-line error a chat turn shows when the model path raised."""
+    if isinstance(exc, AllProvidersFailed):
+        return exc.user_message()
+    if isinstance(exc, ProviderCallError):
+        return f"Model failed - tried {exc.label}: {exc.info['message']}"
+    msg = _redact_secrets(str(exc)).encode("ascii", "replace").decode("ascii")[:280]
+    return f"Model failed: {msg}"
 
 
 _LOCAL_LABELS = {"ollama", "vllm", "sglang", "colibri", "omniroute"}
@@ -1100,6 +1559,12 @@ def _standard_llm(
         system = (system + "\n\n" + _security.SECURITY_SYSTEM).strip()
     env = load_env()
     tried: list[str] = []
+    # Hops that actually made a call and failed (tried also holds the skipped ones:
+    # no key, cooldown, not running). The all-fail message is built from this list.
+    ran: list[dict] = []
+    ran_entries: set[str] = set()
+    cooling: list[dict] = []
+    cooling_entries: set[str] = set()
     last_err = ""
     _cloud_cache: list = [None]
 
@@ -1108,10 +1573,25 @@ def _standard_llm(
             _cloud_cache[0] = _pii_for_cloud(prompt)
         return _cloud_cache[0]
 
-    def _try_openai(url: str, key: str, model: str, label: str, *, extra_headers: dict | None = None, temperature: float = 0.2, timeout: int = 12) -> tuple[str, str] | None:
+    def _record_ran(label: str, info: dict) -> None:
         nonlocal last_err
+        last_err = info["message"]
+        entry = f"{label}({info['message']})"
+        tried.append(entry)
+        ran_entries.add(entry)
+        ran.append({"label": label, "code": info["code"], "message": info["message"]})
+
+    def _skip_cooling(label: str) -> None:
+        """Skipped because an earlier failure cooled `label`: keep that failure's cause."""
+        why = _provider_cooling_info(label) or {"code": "other", "message": "unavailable", "remaining": 0.0}
+        entry = f"{label}({why['message']}, cooling down for {_fmt_countdown(why['remaining'])})"
+        tried.append(entry)
+        cooling_entries.add(entry)
+        cooling.append({"label": label, **why})
+
+    def _try_openai(url: str, key: str, model: str, label: str, *, extra_headers: dict | None = None, extra_body: dict | None = None, temperature: float = 0.2, timeout: int = 12) -> tuple[str, str] | None:
         if _provider_hot(label):
-            tried.append(f"{label}(cooldown)")
+            _skip_cooling(label)
             return None
         try:
             content = prompt if label in _LOCAL_LABELS else _cloud_prompt_text()
@@ -1119,6 +1599,8 @@ def _standard_llm(
             if system:
                 msgs = [{"role": "system", "content": system}, {"role": "user", "content": content}]
             body = {"model": model, "messages": msgs, "temperature": temperature, "max_tokens": max_tokens}
+            if extra_body:
+                body.update(extra_body)
             headers = {"Authorization": f"Bearer {key}"}
             if extra_headers:
                 headers.update(extra_headers)
@@ -1133,17 +1615,16 @@ def _standard_llm(
             text, _ = _msg_content(data)
             if text and text.strip():
                 return text, label
-            last_err = "empty response"
             # Record WHY, not just that it was tried. A bare label made a dead model
             # slug (404) and an unpaid account (402) look identical in the log, and
             # neither ever reached the user - see _set_last_degradation below.
-            tried.append(f"{label}(empty response)")
-            _provider_mark_fail(label, last_err, seconds=45)
+            _record_ran(label, {"code": "other", "message": "empty response"})
+            _provider_mark_fail(label, "empty response", seconds=45)
             return None
         except Exception as e:
-            last_err = str(e)[:120]
-            tried.append(f"{label}({last_err})")
-            _provider_mark_fail(label, last_err, retry_after=_retry_after_seconds(e))
+            # Which of bad key / no credit / rate limit / timeout / other - and never
+            # the key itself - see classify_provider_error().
+            _record_ran(label, _fail_hop(label, e, secrets=(key,)))
             return None
 
     # Prefer local engines when UP — probe TCP first (≤0.6s). Dead locals never
@@ -1179,12 +1660,11 @@ def _standard_llm(
     oa_key = env.get("OPENAI_API_KEY", "")
 
     def _p_anthropic() -> tuple[str, str] | None:
-        nonlocal last_err
         if not ant_key:
             tried.append("Anthropic(no key)")
             return None
         if _provider_hot("anthropic"):
-            tried.append("anthropic(cooldown)")
+            _skip_cooling("anthropic")
             return None
         try:
             body = {
@@ -1203,13 +1683,10 @@ def _standard_llm(
             text = "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text").strip()
             if text:
                 return text, "anthropic"
-            last_err = "empty response"
-            tried.append("anthropic")
-            _provider_mark_fail("anthropic", last_err, seconds=45)
+            _record_ran("anthropic", {"code": "other", "message": "empty response"})
+            _provider_mark_fail("anthropic", "empty response", seconds=45)
         except Exception as e:
-            tried.append("anthropic")
-            last_err = str(e)[:120]
-            _provider_mark_fail("anthropic", last_err)
+            _record_ran("anthropic", _fail_hop("anthropic", e, secrets=(ant_key,)))
         return None
 
     def _p_openai() -> tuple[str, str] | None:
@@ -1252,9 +1729,10 @@ def _standard_llm(
             ("meta-llama/llama-3.3-70b-instruct", "openrouter-llama"),
             # google/gemini-2.0-flash-001 was retired and OpenRouter answers 404 for
             # it, which is what made this whole provider look dead and dropped every
-            # chat down to the last rung of the cascade. Verified against
-            # https://openrouter.ai/api/v1/models before pinning.
-            ("google/gemini-2.5-flash", "openrouter-gemini"),
+            # chat down to the last rung of the cascade. The id now comes from
+            # OPENROUTER_GEMINI_MODEL, verified against
+            # https://openrouter.ai/api/v1/models (see the note at its definition).
+            (_openrouter_gemini_model(env), "openrouter-gemini"),
         ):
             hit = _try_openai(
                 "https://openrouter.ai/api/v1/chat/completions",
@@ -1281,12 +1759,11 @@ def _standard_llm(
         )
 
     def _p_google() -> tuple[str, str] | None:
-        nonlocal last_err
         if not google_key:
             tried.append("Google(no key)")
             return None
         if _provider_hot("google"):
-            tried.append("Google(cooldown)")
+            _skip_cooling("google")
             return None
         try:
             # Key goes in a header, never `?key=`. Query strings land in proxy logs,
@@ -1301,24 +1778,26 @@ def _standard_llm(
             text = "".join(p.get("text", "") for p in parts).strip()
             if text:
                 return text, "gemini-2.0-flash"
-            last_err = "empty response"
-            tried.append(f"Google({last_err})")
-            _provider_mark_fail("google", last_err)
+            _record_ran("google", {"code": "other", "message": "empty response"})
+            _provider_mark_fail("google", "empty response")
         except Exception as e:
-            last_err = str(e)[:120]
-            tried.append(f"Google({last_err})")
-            _provider_mark_fail("google", last_err)
+            _record_ran("google", _fail_hop("google", e, secrets=(google_key,)))
         return None
 
     def _p_deepseek() -> tuple[str, str] | None:
         if not ds_key:
             tried.append("DeepSeek(no key)")
             return None
+        # The returned label is the model id, so what the user sees is what was sent.
+        # Thinking is on by default for the current ids; the chat hop must say no or
+        # it pays the reasoning latency (and the 12 s bound) on every ordinary turn.
+        model = _deepseek_model("chat", env)
         return _try_openai(
-            "https://api.deepseek.com/v1/chat/completions",
+            DEEPSEEK_CHAT_URL,
             ds_key,
-            "deepseek-chat",
-            "deepseek-chat",
+            model,
+            model,
+            extra_body={"thinking": {"type": "disabled"}},
             temperature=0.3,
             timeout=12,
         )
@@ -1372,7 +1851,12 @@ def _standard_llm(
             return hit
 
     detail = " -> ".join(tried)
-    raise RuntimeError(f"No text LLM available ({detail})" + (f": {last_err}" if last_err else ""))
+    raise AllProvidersFailed(
+        f"No text LLM available ({detail})" + (f": {last_err}" if last_err else ""),
+        ran=ran,
+        skipped=[t for t in tried if t not in ran_entries and t not in cooling_entries],
+        cooling=cooling,
+    )
 
 
 def _standard_llm_stream(
@@ -1419,6 +1903,7 @@ def _standard_llm_stream(
             b: dict = body,
             to: int = timeout,
             lab: str = label,
+            k: str = key,
         ) -> Iterator[str]:
             try:
                 got = False
@@ -1429,7 +1914,7 @@ def _standard_llm_stream(
                 if not got:
                     _provider_mark_fail(lab, "empty stream", seconds=45)
             except Exception as e:
-                _provider_mark_fail(lab, str(e)[:120])
+                _fail_hop(lab, e, secrets=(k,))
 
         # Soft-fail: if local stream yields nothing, fall through to BYOK chunk path.
         def _with_fallback(local_factory=_local_gen) -> Iterator[str]:
@@ -1456,7 +1941,15 @@ def _standard_llm_stream(
 
 
 def _reasoning_llm(prompt: str, system: str = "") -> tuple[str, str, str]:
-    """T4 — deepseek-reasoner only; returns (answer, model, reasoning)."""
+    """T4 — DeepSeek in thinking mode; returns (answer, model, reasoning).
+
+    With no DeepSeek key this is the ordinary cascade. With one, any failure of the
+    reasoner call (timeout, bad key, no credit, rate limit, empty answer) puts the hop
+    on the same cooldown the other hops use and raises ProviderCallError carrying the
+    classified cause, so callers can keep a finished draft instead of showing a raw
+    exception. REASONER_TIMEOUT_S is only a per-read idle timeout (the provider sends
+    keep-alive lines while it works); the wall-clock bound is REASONER_DEADLINE_S.
+    """
     if _lockdown_block():
         return ("", "ai_lockdown", "")
     env = load_env()
@@ -1464,15 +1957,77 @@ def _reasoning_llm(prompt: str, system: str = "") -> tuple[str, str, str]:
     if not ds_key:
         text, model = _standard_llm(prompt, system, max_tokens=REASONER_MAX_TOKENS)
         return text, model, ""
-    url = "https://api.deepseek.com/v1/chat/completions"
+    model = _deepseek_model("reasoner", env)
+    cooling = _provider_cooling_info(REASONER_HOP_LABEL)
+    if cooling:
+        # Do not make the user wait out another timeout against a hop that just failed,
+        # and say why it failed rather than only that it is resting.
+        raise ProviderCallError(
+            model,
+            {"code": cooling["code"],
+             "message": f"{cooling['message']}, cooling down for {_fmt_countdown(cooling['remaining'])}",
+             "status": None, "retry_after": None},
+        )
     cloud_prompt = _pii_for_cloud(prompt)
     msgs = [{"role": "user", "content": cloud_prompt}]
     if system:
         msgs = [{"role": "system", "content": system}, {"role": "user", "content": cloud_prompt}]
-    body = {"model": "deepseek-reasoner", "messages": msgs, "max_tokens": REASONER_MAX_TOKENS}
-    data = _http_post(url, {"Authorization": f"Bearer {ds_key}"}, body)
-    text, reasoning = _msg_content(data)
-    return text, "deepseek-reasoner", reasoning
+    body = {
+        "model": model,
+        "messages": msgs,
+        "max_tokens": REASONER_MAX_TOKENS,
+        # No separate reasoner id any more: thinking is a request parameter.
+        "thinking": {"type": "enabled"},
+        "reasoning_effort": "high",
+    }
+    try:
+        # REASONER_TIMEOUT_S is only a per-read idle bound (DeepSeek keeps the socket
+        # warm with keep-alive lines), so the wall-clock deadline is enforced here.
+        data = _call_with_deadline(
+            lambda: _http_post(
+                DEEPSEEK_CHAT_URL, {"Authorization": f"Bearer {ds_key}"}, body, timeout=REASONER_TIMEOUT_S
+            ),
+            _reasoner_deadline(env),
+            name="airgpt-reasoner",
+        )
+        text, reasoning = _msg_content(data)
+    except Exception as e:
+        raise ProviderCallError(model, _fail_hop(REASONER_HOP_LABEL, e, secrets=(ds_key,))) from e
+    if not text.strip():
+        # Thinking can eat the whole token budget and leave no answer.
+        _provider_mark_fail(REASONER_HOP_LABEL, "empty response", seconds=45)
+        raise ProviderCallError(
+            model,
+            {"code": "other", "message": "empty response", "status": None, "retry_after": None},
+        )
+    return text, model, reasoning
+
+
+def _reasoner_skipped_note(info: dict, *, draft: bool = True) -> str:
+    """The one visible line shown when the reasoning pass did not happen."""
+    note = f"Reasoning pass skipped: {info['message']}."
+    return note + (" Showing the finished draft." if draft else "")
+
+
+def _reasoning_pass(
+    prompt: str, system: str, *, draft: str, draft_model: str
+) -> tuple[str, str, str, str]:
+    """Reasoner verify pass that cannot lose `draft`.
+
+    Returns (text, model, reasoning, note). On any failure the draft comes back
+    unchanged with `note` set to the visible one-liner; nothing is raised.
+    """
+    try:
+        text, model, reasoning = _reasoning_llm(prompt, system)
+    except Exception as e:
+        if isinstance(e, ProviderCallError):
+            info = e.info
+        elif isinstance(e, AllProvidersFailed):
+            info = {"message": "no model answered"}
+        else:
+            info = classify_provider_error(e)
+        return draft, draft_model, "", _reasoner_skipped_note(info)
+    return text, model, reasoning, ""
 
 
 def _text_llm(prompt: str, system: str = "", *, prefer_reasoning: bool = False, max_tokens: int | None = None) -> tuple[str, str]:
@@ -1502,7 +2057,7 @@ def _vision_llm(image_b64: str, mime: str, prompt: str, system: str, *, max_toke
             pass
     or_key = env.get("OPENROUTER_API_KEY", "")
     if or_key:
-        for model in ("google/gemini-2.0-flash-001", "openai/gpt-4o-mini"):
+        for model in (_openrouter_gemini_model(env), "openai/gpt-4o-mini"):
             try:
                 url = "https://openrouter.ai/api/v1/chat/completions"
                 body = {
@@ -2013,7 +2568,13 @@ def chat_text_stream(
     if use_dual and has_reasoner:
         if show_thinking:
             yield {"type": "thinking", "text": "Dual-brain: drafting with chat model…"}
-        draft, draft_model = _standard_llm(prompt, MODES[mode], max_tokens=CHAT_MAX_TOKENS)
+        try:
+            draft, draft_model = _standard_llm(prompt, MODES[mode], max_tokens=CHAT_MAX_TOKENS)
+        except Exception as e:
+            # Same named, redacted one-liner as the ordinary path below - not a raw
+            # exception string from the SSE handler.
+            yield {"type": "error", "text": _chat_failure_text(e)}
+            return
         if show_thinking:
             yield {"type": "thinking", "text": f"Draft ready ({draft_model}). Verifying with reasoner…"}
         verify_prompt = (
@@ -2024,7 +2585,14 @@ def chat_text_stream(
             "```mermaid\nflowchart TD\n  root([\"Topic\"])\n  subgraph g[\"Branch\"]\n    a[\"Step\"] --> b([\"Leaf\"])\n  end\n  root --> g\n```\n\n"
             f"USER QUESTION:\n{question}\n\nDRAFT:\n{draft[:6000]}\n\nReturn the final improved answer only."
         )
-        text, model, reasoning = _reasoning_llm(verify_prompt, MODES[mode])
+        # The draft is finished and paid for. A reasoner timeout / bad key / empty
+        # answer must not discard it, nor surface as a raw exception: fall back to the
+        # draft and say so (MODEL-02).
+        text, model, reasoning, skipped = _reasoning_pass(
+            verify_prompt, MODES[mode], draft=draft, draft_model=draft_model
+        )
+        if skipped and show_thinking:
+            yield {"type": "thinking", "text": skipped}
         if reasoning and show_thinking:
             # kind="reasoning" marks a FRAGMENT of one continuous trace, not a step.
             # A plain thinking event ("Preparing...") is one whole step. Without the
@@ -2035,14 +2603,22 @@ def chat_text_stream(
         for chunk in _chunk_text(text):
             yield {"type": "token", "text": chunk}
         text = _finalize_answer(text)
+        analysis = text
+        if skipped:
+            # In the answer itself, not only a thinking event: thinking can be turned off.
+            note_line = f"\n\n> {skipped}"
+            yield {"type": "token", "text": note_line}
+            analysis = text + note_line
         done: dict = {
             "type": "done",
-            "analysis": text,
-            "model": f"dual:{draft_model}+{model}",
+            "analysis": analysis,
+            "model": draft_model if skipped else f"dual:{draft_model}+{model}",
             "reasoning": reasoning[:4000] if reasoning else "",
-            "dual_brain": True,
+            "dual_brain": not skipped,
             "model_tier": tier,
         }
+        if skipped:
+            done["reasoner_skipped"] = skipped
         if gate.get("classify"):
             done["classify"] = gate["classify"]
         _finish_chat_side_effects(
@@ -2060,18 +2636,30 @@ def chat_text_stream(
         "```mermaid\nflowchart TD\n  root([\"topic\"])\n  subgraph a[\"A\"]\n    a1[\"A1\"]\n  end\n  root --> a\n```"
     )
     if prefer_reason:
-        text, model = _text_llm(prompt, mode_sys, prefer_reasoning=True, max_tokens=CHAT_MAX_TOKENS)
-        for chunk in _chunk_text(text):
-            yield {"type": "token", "text": chunk}
-        text = _finalize_answer(text)
-        done = {"type": "done", "analysis": text, "model": model, "model_tier": tier}
-        if gate.get("classify"):
-            done["classify"] = gate["classify"]
-        _finish_chat_side_effects(
-            question=question, answer=text, mode=mode, model=model, tier=tier, session_id=session_id
-        )
-        yield done
-        return
+        reasoned: tuple[str, str] | None = None
+        try:
+            reasoned = _text_llm(prompt, mode_sys, prefer_reasoning=True, max_tokens=CHAT_MAX_TOKENS)
+        except ProviderCallError as e:
+            # The reasoner hop itself failed and no other provider was tried yet: say
+            # so and let the ordinary cascade below answer instead of raising.
+            if show_thinking:
+                yield {"type": "thinking", "text": _reasoner_skipped_note(e.info, draft=False)}
+        except Exception as e:
+            yield {"type": "error", "text": _chat_failure_text(e)}
+            return
+        if reasoned is not None:
+            text, model = reasoned
+            for chunk in _chunk_text(text):
+                yield {"type": "token", "text": chunk}
+            text = _finalize_answer(text)
+            done = {"type": "done", "analysis": text, "model": model, "model_tier": tier}
+            if gate.get("classify"):
+                done["classify"] = gate["classify"]
+            _finish_chat_side_effects(
+                question=question, answer=text, mode=mode, model=model, tier=tier, session_id=session_id
+            )
+            yield done
+            return
 
     if show_thinking:
         yield {"type": "thinking", "text": "Calling model (fallback OK without DeepSeek)..."}
@@ -2095,9 +2683,10 @@ def chat_text_stream(
             for chunk in _chunk_text(full):
                 yield {"type": "token", "text": chunk}
     except Exception as e:
-        # ASCII-only error for Windows consoles / SSE safety
-        msg = str(e).encode("ascii", "replace").decode("ascii")[:280]
-        yield {"type": "error", "text": f"Model failed - tried Groq/DeepSeek/Google/OpenRouter: {msg}"}
+        # ASCII-only, redacted, and built from the hops that actually ran - the old
+        # fixed "Groq/DeepSeek/Google/OpenRouter" list was wrong whenever the cascade
+        # tried OpenVault, Anthropic, OpenAI or SEA-LION instead.
+        yield {"type": "error", "text": _chat_failure_text(e)}
         return
     full = _finalize_answer(full)
     done = {"type": "done", "analysis": full, "model": model, "model_tier": tier}
@@ -2275,11 +2864,17 @@ def analyze_image(
             web_block=web_block,
         )
         prefer = bool(route.get("needs_sympy")) or route.get("complexity") == "high" or depth == "deep"
+        text = None
         if prefer:
-            text, model, reasoning = _reasoning_llm(prompt, mode_prompt)
-            if reasoning:
-                chain_steps.append("reasoner-internal")
-        else:
+            try:
+                text, model, reasoning = _reasoning_llm(prompt, mode_prompt)
+                if reasoning:
+                    chain_steps.append("reasoner-internal")
+            except ProviderCallError:
+                # Reasoner hop failed (already on cooldown, classified). No draft
+                # exists here, so the ordinary cascade answers instead of raising.
+                chain_steps.append("reasoner-skipped")
+        if text is None:
             text, model = _standard_llm(prompt, mode_prompt, max_tokens=FOLLOWUP_MAX_TOKENS)
         chain_steps.append("follow-up-llm")
         if route.get("needs_sympy"):

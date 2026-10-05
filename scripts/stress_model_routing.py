@@ -28,7 +28,7 @@ def main() -> int:
     import ai_engine
 
     env = ai_engine.load_env()
-    known = ("anthropic", "openai", "groq", "openrouter", "sea-lion", "google", "deepseek")
+    known = ("openvault", "anthropic", "openai", "groq", "openrouter", "sea-lion", "google", "deepseek")
     key_map = {
         "anthropic": bool(env.get("ANTHROPIC_API_KEY")),
         "openai": bool(env.get("OPENAI_API_KEY")),
@@ -54,6 +54,10 @@ def main() -> int:
     for task, prompt in samples.items():
         order = ai_engine._cloud_provider_order(known, task=task.split("_")[0], prompt=prompt)
         with_keys = [p for p in order if key_map.get(p)]
+        # OpenVault is the custody hop and is not keyed from here (no entry in key_map),
+        # so it never shows under "available" - but it must be in every cascade.
+        if task.split("_")[0] != "router":
+            assert "openvault" in order, (task, order)
         print(f"[{task}] cascade: {' -> '.join(order)}")
         print(f"         available: {' -> '.join(with_keys) or '(none)'}")
         print(f"         multilingual={ai_engine._looks_multilingual(prompt)}")
@@ -65,7 +69,9 @@ def main() -> int:
         assert chat.index("google") < chat.index("sea-lion"), chat
     if "google" in rag and "sea-lion" in rag:
         assert rag.index("google") < rag.index("sea-lion"), rag
-    ml = ai_engine._cloud_provider_order(known, task="chat", prompt="请解释")
+    # Long enough to count as multilingual: _looks_multilingual wants >= 4 CJK characters, so
+    # the old three-character prompt never reached the SEA-LION-first order.
+    ml = ai_engine._cloud_provider_order(known, task="chat", prompt="请用中文解释什么是检索增强生成。")
     if "sea-lion" in ml and "google" in ml:
         assert ml.index("sea-lion") < ml.index("google"), ml
     print("\nOrder assertions: OK")
