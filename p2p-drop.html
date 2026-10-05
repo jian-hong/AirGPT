@@ -62,6 +62,10 @@
     }
     .note{font-size:.8rem;color:var(--muted);line-height:1.5}
     .note strong{color:#cbd5e1}
+    .legal-links{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 18px;margin:6px 0 4px;font-size:.8rem}
+    .legal-links a{color:var(--muted);text-decoration:underline;text-underline-offset:2px;padding:6px 2px}
+    .legal-links a:hover{color:var(--text)}
+    .legal-links a:focus-visible{color:var(--text);outline:2px solid var(--blue);outline-offset:2px;border-radius:4px}
   </style>
 </head>
 <body>
@@ -91,6 +95,12 @@
       <strong>Company laptop?</strong> This page makes only outbound connections (like visiting a website). No Windows Firewall rule needed.<br><br>
       <strong>Steps:</strong> 1) Pick a secret room code · 2) Open this same page on iPhone/iPad · 3) Join same code · 4) Send photos
     </div>
+
+    <nav class="legal-links" aria-label="Legal">
+      <a href="/legal/terms" target="_blank" rel="noopener" aria-label="Terms (opens in a new tab)">Terms</a>
+      <a href="/legal/privacy" target="_blank" rel="noopener" aria-label="Privacy (opens in a new tab)">Privacy</a>
+      <a href="/legal/contact" target="_blank" rel="noopener" aria-label="Contact (opens in a new tab)">Contact</a>
+    </nav>
   </div>
 
   <button class="fab" id="fab">＋</button>

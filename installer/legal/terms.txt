@@ -1,8 +1,10 @@
-AirGPT — Terms of Use (installer excerpt)
+AirGPT - Terms of Use (installer excerpt)
 
 Personal use is free for local clipboard, chat, WiFi/tunnel, and BYOK AI.
 Business features require a license. Installing AirGPT may also install Netie Space;
 both apps can share one Netie account on this PC.
 
+You must be 18 or older to use AirGPT; the app asks you to confirm this on first run.
+
 AI outputs can be wrong. Software is provided AS IS.
-Full terms: legal/terms.md · https://netie.ai/legal/terms
+Full terms: legal/terms.md - https://netie.ai/legal/terms
