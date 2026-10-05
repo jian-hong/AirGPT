@@ -4,8 +4,9 @@
 
 ## Now
 
-0. **Do not kill leftover listeners.** Live: AirGPT `:8765`, Cortex
-   constructor `:8010`, engine `:8011` (`PACK=dms`), OpenVault `:5000`.
+0. **Do not kill leftover listeners.** On 2026-10-05 nothing was listening
+   on `:8765`, `:8011`, `:5000` or `:8010` (checked twice). Start AirGPT with
+   `python clipdrop.py`; the Cortex engine and OpenVault are separate.
 1. **S1 passcode is set.** Local host 200. Phone API without a join token
    is 401 `auth required`. Probe stays 200. Not download-safe.
 2. **Scheduler.** GitHub list + review (`rt-483c184a`), AirGPT ship-gate
@@ -20,16 +21,29 @@
 4. **Connect.** Settings Network only. Chat grid is side+main. LTX2 mock
    outputs are gitignored so CI can run `test_apps_hub_ltx2.py`.
 
+5. **Wave Bound-2 (2026-10-06).** Five commits on
+   `fix/guest-boundary-and-phone-shell`, local only, each verified by a
+   different run: S1-02 (guest can no longer read `env.local`/tokens or start
+   the keylogger), SHELL-04/05 (phone layout, p2p injection), D12 legal
+   surface (`/legal/*`, clickwrap, 18+ box, true `privacy.md`), D13 DeepSeek
+   lane. Full suite 989 pass / 1 env fail (live OpenVault handshake). Not
+   pushed, not merged. Intake rows F91-F106 in PRD-001; findings in
+   `docs/subagents_findings/2026-10-05_ship-whole-airgpt-intake.md`.
+
 ## Next
 
-0. Do not kill `:8765`. Create a Google App Password (16 chars) and
+0. Founder: accept or reject D10/D09/D12/D13, then push + PR the branch.
+   Decide F92b, F93/F106 behaviours, F105 (Google id), F95-F98.
+1. Do not kill `:8765`. Create a Google App Password (16 chars) and
    put it in Crew Gmail keys, then re-run `rt-547f4184`.
-1. Unseal OpenVault for FreeRoute briefs.
+2. Unseal OpenVault for FreeRoute briefs.
 
 ## WIP
 
-Closed: D03 #26/#69, D05 #55, D06 #37, D07 #36, D08 #38, D09 #56,
-D10 #71/#74 (S1), D11 #72/#73 (research). Parked leftover:
+Reopened, COMPLETE pending merge + founder acceptance: D10 #71 (S1-02 #77),
+D09 #56 (#78, #79). New, COMPLETE pending the same: D12 #80 (#86-#89),
+D13 #81 (#82-#85). Closed: D03 #26/#69, D05 #55, D06 #37, D07 #36, D08 #38,
+D11 #72/#73 (research). Parked leftover:
 D04 #22, P11 #9/#10, D01 #6, HOST-DEMO-02 #42.
 
 ## Later

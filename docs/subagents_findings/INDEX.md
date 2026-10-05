@@ -6,6 +6,8 @@ PREFLIGHT: match keywords before spawning Task/explore.
 
 | Date | File | Keywords | Main idea |
 |---|---|---|---|
+| 2026-10-05 | [2026-10-05_ship-whole-airgpt-intake.md](2026-10-05_ship-whole-airgpt-intake.md) | PRD, Mode B, F91-F103, ship, legal, clickwrap, age gate, sign-in, pricing, email opt-in, DeepSeek, harness, host-only, export, env.local, keylogger, phone layout, p2p, scale | "Ship whole airgpt" is 13 asks. Baseline green (705/0) but any guest can pull env.local + tokens, no legal surface exists, phone layout blank at <=760px; nothing built, no tickets, Stripe refused |
+| 2026-09-11 | [2026-09-11_worktree-merge-reduce.md](2026-09-11_worktree-merge-reduce.md) | worktree, merge, branch-reduce, archive-tag, connect-column, ltx2 | Extra AirGPT checkouts were leftover branches; archive-tag superseded tips then delete; do not merge dirty unique Cortex/DMS/OV work |
 | 2026-09-06 | [2026-09-06_marketplace-dr-home.md](2026-09-06_marketplace-dr-home.md) | marketplace, DR-0007, catalog, serving, plane-1 | DR-0007 accepted 2026-09-07. Catalog+fit here; bind_serve is a recipe; Constructor is a hub card |
 | 2026-09-05 | [2026-09-05_wf-think-live.md](2026-09-05_wf-think-live.md) | workflow, think, tool_detail, :8011, :8765, deep_research | Live Background cards empty until 8011 reload; new run shows think rows |
 | 2026-09-05 | [2026-09-05_research-two-runs-think.md](2026-09-05_research-two-runs-think.md) | research, artifact, stage, think, OpenForge, package_run | Three live packaged runs; think traces persisted; OpenForge ship-gate PASS |
