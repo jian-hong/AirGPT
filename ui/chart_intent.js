@@ -77,7 +77,12 @@
   }
 
   function boot() {
-    if (!document.getElementById('chartIntentBtn') && document.getElementById('input')) {
+    var existing = document.getElementById('chartIntentBtn');
+    if (window.AirUI && AirUI.shareAcl && AirUI.shareAcl()) {
+      if (existing) existing.remove();
+      return;
+    }
+    if (!existing && document.getElementById('input')) {
       var btn = document.createElement('button');
       btn.type = 'button';
       btn.id = 'chartIntentBtn';
@@ -95,6 +100,4 @@
 
   window.ChartIntent = {propose: propose, boot: boot};
   if (window.AirUI && AirUI.addBoot) AirUI.addBoot(boot);
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
-  else boot();
 })();

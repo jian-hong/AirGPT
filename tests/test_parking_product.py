@@ -409,6 +409,31 @@ def test_join_approve_and_deny_are_persisted_for_the_host(http):
     assert all(p.get("ip") != "203.0.113.78" for p in disk["pending"])
 
 
+def test_hook_import_error_is_not_hidden(monkeypatch):
+    """A broken import inside a hook module must not look like 'no runner'."""
+    import importlib
+
+    def fake(name, package=None):
+        if name == "hook_runner":
+            raise ModuleNotFoundError("No module named 'requests'", name="requests")
+        raise ModuleNotFoundError(f"No module named {name!r}", name=name)
+
+    monkeypatch.setattr(importlib, "import_module", fake)
+    with pytest.raises(ModuleNotFoundError) as caught:
+        parking_routes.find_hook_runner()
+    assert caught.value.name == "requests"
+
+
+def test_chart_button_waits_for_auth_and_hides_for_a_share_guest():
+    js = (ROOT / "ui" / "chart_intent.js").read_text(encoding="utf-8")
+    assert "AirUI.shareAcl" in js
+    assert "DOMContentLoaded" not in js
+    # The button is registered for the post-auth boot, not painted at parse time.
+    tail = js[js.rfind("window.ChartIntent"):]
+    assert "addBoot(boot)" in tail
+    assert "boot();" not in tail
+
+
 def test_hooks_stay_not_applied_and_admin_states_stay_unreachable(http):
     page = (ROOT / "index.html").read_text(encoding="utf-8")
     assert "saved in this browser only and are not applied yet" in page

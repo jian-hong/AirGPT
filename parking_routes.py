@@ -173,7 +173,11 @@ def find_hook_runner():
     for mod_name, fn_name in _HOOK_RUNNERS:
         try:
             mod = importlib.import_module(mod_name)
-        except ImportError:
+        except ModuleNotFoundError as exc:
+            # A missing optional module is "no runner". A broken import inside
+            # one of those modules must not look like the runner is absent.
+            if exc.name != mod_name:
+                raise
             continue
         fn = getattr(mod, fn_name, None)
         if callable(fn):
@@ -184,19 +188,24 @@ def find_hook_runner():
 
 
 def hooks_status() -> dict:
-    """Hooks stay unapplied when no single runner exists. Do not pretend they ran."""
+    """Report hooks. Opening this list does not run a runner.
+
+    Browser hooks are applied from the page, and only when that page has
+    stored hooks and exactly one runner. A GET must not execute code.
+    """
     runner = find_hook_runner()
-    if runner is None:
+    if runner is not None:
         return {
             "ok": True,
             "applied": False,
-            "notice": "Your hooks are saved in this browser only and are not applied yet.",
+            "runner": True,
+            "notice": "A hook runner is installed. This list does not run it.",
         }
-    try:
-        result = runner()
-    except Exception as exc:
-        return {"ok": False, "applied": False, "error": str(exc)[:200]}
-    return {"ok": True, "applied": True, "result": result}
+    return {
+        "ok": True,
+        "applied": False,
+        "notice": "Your hooks are saved in this browser only and are not applied yet.",
+    }
 
 
 def admin_states() -> dict:

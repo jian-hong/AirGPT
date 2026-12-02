@@ -160,6 +160,4 @@
   function boot() { refresh(); }
   window.ParkingArchive = {refresh: refresh, boot: boot};
   if (window.AirUI && AirUI.addBoot) AirUI.addBoot(boot);
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
-  else boot();
 })();
