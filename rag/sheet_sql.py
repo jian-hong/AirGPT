@@ -1042,7 +1042,14 @@ _ASKED_SHEET = re.compile(
     r"|\bthe\s+(?P<name2>[A-Za-z][\w-]*(?:\s+[A-Za-z][\w-]*){0,3})\s+(?:sheet|tab|worksheet)\b",
     re.I,
 )
-_NOT_A_SHEET_NAME = {"this", "that", "same", "each", "every", "another", "other", "one", "any", "same"}
+# These words sit in front of "sheet" without naming a tab ("the first sheet",
+# "the hidden sheet"). A workbook that really has a tab of that name is still
+# selected later by the sheet matcher. This list only stops a false "missing".
+_NOT_A_SHEET_NAME = {
+    "this", "that", "same", "each", "every", "another", "other", "one", "any",
+    "first", "last", "next", "previous", "only", "whole", "entire", "current",
+    "active", "hidden", "visible", "open", "given", "following", "main", "full",
+}
 
 
 def _missing_named_sheet(question: str, frames: dict[tuple[str, str], Any]) -> str:

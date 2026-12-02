@@ -31,6 +31,11 @@ def test_missing_sheet_is_named_and_not_answered_from_the_only_file():
     # a sheet that is actually there is still answered
     there = _hit(frames, "total Amount in the Sales sheet")
     assert there and not there.get("abstained") and there["value"] == 40
+    # "the first sheet" is not a tab named First. A real tab named First still binds.
+    assert sheet_sql._missing_named_sheet("total Amount in the first sheet", frames) == ""
+    assert sheet_sql._missing_named_sheet("total Amount in the hidden sheet", frames) == ""
+    named_first = {("book.xlsx", "First"): df}
+    assert sheet_sql._missing_named_sheet("total Amount in the First sheet", named_first) == ""
 
 
 def test_small_factor_is_applied_and_said_in_the_assumption():
