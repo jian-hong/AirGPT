@@ -161,12 +161,11 @@ test("the duplicate controls and dead rules are gone", () => {
 });
 
 test("the sidebar can be opened from the top bar and from the edge tab", () => {
-  // Not a duplicate pair: the sidebar starts closed up to 1400px wide, so the top-bar
-  // button is the one people find; the edge tab is the only route in short windows,
-  // where the top bar slides away.
-  assert.ok(/id="sideToggleTop"[^>]*onclick="toggleSideCollapsed\(\)"/.test(html), "top-bar sidebar button");
+  // One top-bar control (menu-btn) plus the edge tab. The old pair of hamburgers
+  // (sideToggleTop + menu-btn) is gone: both called the same toggle.
+  assert.ok(/id="menuBtn"[^>]*onclick="toggleSideCollapsed\(\)"/.test(html), "top-bar sidebar button");
+  assert.ok(!html.includes('id="sideToggleTop"'), "duplicate top-bar hamburger removed");
   assert.ok(html.includes('id="sideCollapseBtn"'), "edge tab");
-  assert.ok(/@media\(max-width:760px\)\{[^@]*\.side-toggle-top\{display:none\}/.test(html), "phones use the drawer button instead");
 });
 
 test("Connectors opens the panel it names", () => {

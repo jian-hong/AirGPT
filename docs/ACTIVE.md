@@ -107,6 +107,11 @@ What exists in this repo and where. Update when structure changes, not when stat
 - `ui/touch.css` -- under `(pointer: coarse)`, small controls keep their
   look and get an invisible 44x44 tap layer. On phones the chat title bar
   folds Background tasks, Export and Share into one menu (`#chatMoreBtn`).
+- `ui/blocked-reason.css` -- Apps hub and the model menu state why an action
+  is unavailable as visible text (Check again / Scan again), not a tooltip.
+- `ui/icons.svg` + `ui/icons.css` -- Lucide sprite. Menu, group, filter,
+  instructions and collapse each have their own icon; invite cards use it
+  too. Icon buttons 36px, 44px on touch.
 - Rendering: `renderMd` caps KaTeX (`_KATEX_SAFE`, a TeX length limit,
   no `\def`-style macros) and runs `cleanMermaidSvg` after Mermaid draws, so
   labels and themeCSS cannot carry page ids; `sanitizeHtml` also drops

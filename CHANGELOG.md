@@ -2,6 +2,30 @@
 
 Append-only. Never edited, only added to. Newest first.
 
+## 2026-12-02 -- AIRGPT-UI-02: one icon per action, no shared hamburger (#107)
+
+- Removed the duplicate top-bar hamburger (`sideToggleTop`). `menu-btn` is
+  the one panel icon, 36px desktop and 44px on touch, and calls the same
+  sidebar toggle on phone and desktop.
+- Group chats, filter, instructions, and collapse each have their own
+  Lucide icon plus aria-label. Invite cards use the same sprite instead of
+  emoji. Sprite: `ui/icons.svg` (ISC notice in THIRD_PARTY_NOTICES.md).
+- Playwright: `tests/ui/test_icons.spec.ts` / `tests/ui/test_icons.py`.
+  Offline, no model call.
+
+## 2026-12-02 -- AIRGPT-UI-01: stopped Apps hub cards state why Open is missing (#106)
+
+- A local app that is not running and that AirGPT cannot start no longer
+  shows a greyed Open button whose reason lives only in `title`. The card
+  prints the reason, a Check again button, and a copyable start command
+  when the registry sent `launch_hint`.
+- Local-model Scanning in the effort menu lasts 10 seconds, then says
+  "No local models found. Add a model or check Ollama" with Scan again.
+- `apps_hub.probe` now returns `launch_hint` from `start` or `note`.
+- Playwright: `tests/ui/test_apps_hub_disabled.spec.ts` and
+  `tests/ui/test_apps_hub_disabled.py` against an offline stub. No model
+  call. No CI workflow edits.
+
 ## 2026-11-28 -- rag-benches: oracle stamp names a pushed commit
 
 - The seven oracle JSON files were stamped `3d48b3d`, the local HEAD that generated them. That commit was squash-merged as `a74a423` and is not in the repo, so `merge-base --is-ancestor` failed on master (run 45941362714) and on this branch (run 46129688091) before those benches ran. The stamp is now `bd68822`, the parent of `a74a423`. The measured payload is unchanged. No floor moved.

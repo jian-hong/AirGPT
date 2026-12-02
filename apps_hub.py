@@ -85,6 +85,11 @@ def probe(app: dict[str, Any]) -> dict[str, Any]:
         healthy = _http_ok(host_base + str(app["health"]))
     with _lock:
         managed = app.get("id") in _procs and _procs[app["id"]].poll() is None
+    start = app.get("start")
+    if isinstance(start, (list, tuple)) and start:
+        launch_hint = " ".join(str(x) for x in start)
+    else:
+        launch_hint = str(app.get("note") or "")
     return {
         "id": app.get("id"),
         "name": app.get("name"),
@@ -96,6 +101,7 @@ def probe(app: dict[str, Any]) -> dict[str, Any]:
         "healthy": healthy or (running and not app.get("health")),
         "managed": managed,
         "can_start": bool(app.get("start")) and app.get("kind") != "self",
+        "launch_hint": launch_hint,
     }
 
 

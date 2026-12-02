@@ -20,8 +20,8 @@
    `no_update_server`.
 4. **Connect.** Settings Network only. Chat grid is side+main. LTX2 mock
    outputs are gitignored so CI can run `test_apps_hub_ltx2.py`.
-5. **UI PR #91 (draft).** Rounds 1-3b. Unverified: tunnel, phone,
-   provider, Cortex, embedder.
+5. **AIRGPT-UI-01/02 (#106, #107).** Stopped Apps hub cards show the
+   reason as text. One icon per shell action, no shared hamburger.
 6. **RAG benches (#93).** Paraphrase success@5 64/64. File types 480/480.
    Real-doc 120/200 at 1 and 5, nDCG@10 0.6. primary50 hybrid 320/320,
    sira 44/320. Oracle stamp is `bd68822` (`3d48b3d` was never pushed).

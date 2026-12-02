@@ -21,6 +21,7 @@
 <link rel="stylesheet" href="/ui/voice.css"/>
 <link rel="stylesheet" href="/ui/snippets.css"/>
 <link rel="stylesheet" href="/ui/palette.css"/>
+<link rel="stylesheet" href="/ui/blocked-reason.css"/>
 <link rel="preconnect" href="https://fonts.googleapis.com"/>
 <!-- Fonts and maths styling load without blocking: a print-media sheet is not render-blocking and does not hold back the app script; it switches to all when it arrives. A slow or blocked CDN just means system fonts for a while. -->
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" media="print" onload="this.media='all'"/>
@@ -134,7 +135,7 @@ body.theme-light #bgTasksPanel .bgAudit .tl.bad{color:var(--fail)}
 .edge-hotzone.left{left:0}
 .side-collapse-btn{
   position:absolute;z-index:40;top:50%;transform:translateY(-50%);
-  width:18px;height:56px;padding:0;margin:0;cursor:pointer;
+  width:36px;height:36px;padding:0;margin:0;cursor:pointer;
   border:1px solid rgba(255,255,255,.12);background:rgba(18,18,18,.94);color:var(--muted);
   display:flex;align-items:center;justify-content:center;font-size:13px;line-height:1;
   backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
@@ -165,14 +166,6 @@ body.theme-light #bgTasksPanel .bgAudit .tl.bad{color:var(--fail)}
   transition:background .18s ease,border-color .18s ease,color .18s ease,transform .18s cubic-bezier(.22,1,.36,1),opacity .18s ease,box-shadow .18s ease;
 }
 .nav-item:active,.btn:active,.qr-btn:active,.icon-btn:active,.proj-page-card:active{transform:scale(.97)}
-.side-toggle-top{
-  display:grid;place-items:center;width:34px;height:34px;flex-shrink:0;margin-right:2px;
-  border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--text);
-  font-size:15px;cursor:pointer;transition:background .18s,border-color .18s,transform .18s cubic-bezier(.22,1,.36,1);
-}
-.side-toggle-top:hover{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.2)}
-.side-toggle-top:active{transform:scale(.96)}
-body.theme-light .side-toggle-top:hover{background:rgba(0,0,0,.05)}
 .projects-page{padding:28px 28px 48px;max-width:960px;margin:0 auto;width:100%;box-sizing:border-box}
 .projects-page-hdr{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:18px}
 .projects-page-hdr h2{font-family:var(--display);font-size:clamp(28px,4vw,36px);font-weight:600;letter-spacing:-.03em;color:var(--text);line-height:1.1}
@@ -291,7 +284,7 @@ body{background:var(--bg)}
   body.phone-client .h-item button[title="Attach compressed context"]{display:none}
   body.phone-client .msg .ai-actions{display:none}
   body.phone-client .brand small{display:block;font-size:11px;opacity:.7}
-  body.phone-client .menu-btn{width:40px;height:40px;font-size:18px;color:#fff}
+  body.phone-client .menu-btn{width:44px;height:44px;min-width:44px;min-height:44px;font-size:18px;color:#fff}
   body.phone-client .send{width:44px;height:44px;font-size:18px;border-radius:50%}
   body.phone-client .phone-attach{display:flex!important}
   body.phone-client .composer{padding:10px 12px calc(10px + env(safe-area-inset-bottom))}
@@ -484,11 +477,7 @@ body.theme-light .connect-col .conn-card.is-qr-focus{outline-color:rgba(0,0,0,.1
 .dev .hub-x{border:0;background:transparent;color:var(--muted);cursor:pointer;padding:2px 4px;border-radius:6px;flex-shrink:0}
 #settingsModal .settings-check{margin:14px 0 16px}
 #settingsModal .waitlist-card .btn.primary{align-self:stretch;width:100%;margin-top:4px;min-height:48px;display:inline-flex;align-items:center;justify-content:center}
-.menu-btn{display:none;width:36px;height:36px;border:1px solid var(--line);border-radius:var(--radius);background:transparent;color:#fff;font-size:16px;cursor:pointer}
-@media(max-width:760px){
-  .menu-btn{display:grid;place-items:center}
-  .side-toggle-top{display:none}
-}
+.menu-btn{display:grid;place-items:center;width:36px;height:36px;min-width:36px;min-height:36px;border:1px solid var(--line);border-radius:var(--radius);background:transparent;color:var(--text);font-size:16px;cursor:pointer;padding:0}
 /* Chat title + share (Claude-style header above messages) */
 .chat-titlebar{
   display:none;align-items:center;gap:10px;flex-shrink:0;min-height:44px;
@@ -1006,8 +995,8 @@ body.theme-light #searchModal{background:rgba(20,20,22,.28)}
 .search-filter-chip.on,.search-filter-chip:hover{color:var(--text);border-color:rgba(255,255,255,.22);background:rgba(255,255,255,.06)}
 body.theme-light .search-filter-chip.on,body.theme-light .search-filter-chip:hover{background:rgba(0,0,0,.05);border-color:rgba(0,0,0,.16)}
 .search-filter-menu-btn{
-  margin-left:auto;flex:0 0 auto;width:34px;height:34px;border-radius:10px;border:1px solid var(--line);
-  background:transparent;color:var(--text);cursor:pointer;display:grid;place-items:center;font-size:14px;
+  margin-left:auto;flex:0 0 auto;width:36px;height:36px;min-width:36px;min-height:36px;border-radius:10px;border:1px solid var(--line);
+  background:transparent;color:var(--text);cursor:pointer;display:grid;place-items:center;font-size:14px;padding:0;
 }
 .search-filter-menu{position:relative}
 .search-filter-dd{
@@ -1887,7 +1876,7 @@ body.theme-light .msg-jump-node-btn.on{border-color:#111;background:#111}
 .msg-jump-node-btn.far{opacity:.4;width:7px;height:7px}
 .msg-jump-node-btn.farther{opacity:.22;width:5px;height:5px}
 .group-by-wrap{position:relative;margin-left:8px;flex-shrink:0}
-.group-by-btn{border:0;background:transparent;color:var(--muted);font-size:14px;cursor:pointer;padding:2px 6px;border-radius:6px}
+.group-by-btn{border:0;background:transparent;color:var(--muted);font-size:14px;cursor:pointer;padding:0;border-radius:6px;width:36px;height:36px;min-width:36px;min-height:36px}
 .group-by-btn:hover{color:var(--text);background:rgba(128,128,128,.1)}
 .group-by-menu{display:none;position:absolute;right:0;top:100%;min-width:140px;background:var(--surface2);border:1px solid var(--line);border-radius:10px;padding:4px;z-index:80;box-shadow:0 12px 28px rgba(0,0,0,.25)}
 .group-by-wrap.open .group-by-menu{display:block}
@@ -2850,6 +2839,7 @@ body.theme-light #hubMiniCard .btn{padding:3px 9px;font-size:10px;min-height:28p
 </style>
 <link rel="stylesheet" href="/ui/phone.css"/>
 <link rel="stylesheet" href="/ui/touch.css"/>
+<link rel="stylesheet" href="/ui/icons.css"/>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" media="print" onload="this.media='all'"/>
 <noscript><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css"/></noscript>
 </head>
@@ -2857,8 +2847,9 @@ body.theme-light #hubMiniCard .btn{padding:3px 9px;font-size:10px;min-height:28p
 <div class="backdrop" id="backdrop" onclick="closeSide()"></div>
 <div class="shell" id="shell">
   <header class="topbar">
-    <button type="button" class="side-toggle-top" id="sideToggleTop" title="Show / hide left panel" aria-label="Toggle left panel" onclick="toggleSideCollapsed()">☰</button>
-    <button class="menu-btn" onclick="openSide()">☰</button>
+    <button type="button" class="menu-btn" id="menuBtn" title="Show or hide the left panel" aria-label="Menu" onclick="toggleSideCollapsed()">
+      <svg class="air-ico" aria-hidden="true"><use href="/ui/icons.svg#i-menu"></use></svg>
+    </button>
     <div class="brand brand-exit" id="brandHome" title="AirGPT — vault + Cortex" onclick="onBrandClick(event)">
       <span class="brand-mark" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -2896,7 +2887,9 @@ body.theme-light #hubMiniCard .btn{padding:3px 9px;font-size:10px;min-height:28p
   </header>
 <div class="app">
   <div class="edge-hotzone left" id="edgeLeft" aria-hidden="true"></div>
-  <button type="button" class="side-collapse-btn" id="sideCollapseBtn" title="Collapse sidebar" aria-label="Collapse sidebar" onclick="toggleSideCollapsed()">‹</button>
+  <button type="button" class="side-collapse-btn" id="sideCollapseBtn" title="Collapse sidebar" aria-label="Collapse sidebar" onclick="toggleSideCollapsed()">
+    <svg class="air-ico" aria-hidden="true"><use href="/ui/icons.svg#i-collapse"></use></svg>
+  </button>
   <div class="side-resize-handle" id="sideResizeHandle" title="Drag to resize sidebar" aria-hidden="true"></div>
   <aside class="side" id="side">
     <div class="side-nav" id="sideNav">
@@ -2948,16 +2941,16 @@ body.theme-light #hubMiniCard .btn{padding:3px 9px;font-size:10px;min-height:28p
       <div class="nav-sec-body collapsed" id="navSecAgents" data-nav-sec="agents">
         <div class="sec-morph-inner">
         <div id="navPinnedAgents"></div>
-        <button type="button" class="nav-item" id="navApps" title="Built agents catalog" onclick="showCortexPage()">
+        <button type="button" class="nav-item" id="navApps" title="Built agents catalog" aria-label="Built agents catalog" onclick="showCortexPage()">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h6v6H5zM13 5h6v6h-6zM5 13h6v6H5zM13 13h6v6h-6z"/></svg>
-          Apps
+          Catalog
         </button>
         </div>
       </div>
-      <button type="button" class="nav-label" id="navLabelPlatform" onclick="toggleNavSection('platform')" aria-expanded="false">
-        Platform <span class="chev" id="navChevPlatform">▶</span>
+      <button type="button" class="nav-label" id="navLabelPlatform" onclick="toggleNavSection('platform')" aria-expanded="true">
+        Platform <span class="chev" id="navChevPlatform">▼</span>
       </button>
-      <div class="nav-sec-body collapsed" id="navSecPlatform" data-nav-sec="platform">
+      <div class="nav-sec-body" id="navSecPlatform" data-nav-sec="platform">
         <div class="sec-morph-inner">
         <button type="button" class="nav-item" id="navHub" onclick="showHubPage()">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
@@ -2967,9 +2960,9 @@ body.theme-light #hubMiniCard .btn{padding:3px 9px;font-size:10px;min-height:28p
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h9l3 3v13H6z"/><path d="M9 10h6M9 14h4"/></svg>
           Docs
         </button>
-        <button type="button" class="nav-item" id="navLocalPorts" title="Server ports — OpenVault-checked collisions" onclick="showAppsHubPage()">
+        <button type="button" class="nav-item" id="navLocalPorts" title="Apps hub: local ports" aria-label="Apps" onclick="showAppsHubPage()">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h13"/><circle cx="19" cy="12" r="1.5"/><circle cx="18" cy="18" r="1.5"/></svg>
-          Server
+          Apps
         </button>
         <button type="button" class="nav-item" id="navMarket" onclick="showMarketplacePage()">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v12H4z"/><path d="M8 7V5h8v2"/></svg>
@@ -3001,7 +2994,9 @@ body.theme-light #hubMiniCard .btn{padding:3px 9px;font-size:10px;min-height:28p
           <span>Recents</span>
           <small id="historyHint"></small>
           <div class="group-by-wrap" id="groupByWrap" onclick="event.stopPropagation()" title="Group / filter">
-            <button type="button" class="group-by-btn" id="groupByBtn" title="Group by" onclick="toggleGroupByMenu()">☰</button>
+            <button type="button" class="group-by-btn" id="groupByBtn" title="Group chats" aria-label="Group chats" onclick="toggleGroupByMenu()">
+              <svg class="air-ico" aria-hidden="true"><use href="/ui/icons.svg#i-group"></use></svg>
+            </button>
             <div class="group-by-menu" id="groupByMenu">
               <button type="button" data-g="none" onclick="setGroupBy('none')">None</button>
               <button type="button" data-g="date" onclick="setGroupBy('date')">Date</button>
@@ -3108,7 +3103,7 @@ body.theme-light #hubMiniCard .btn{padding:3px 9px;font-size:10px;min-height:28p
                     <button type="button" data-pm-tier="max">Max</button>
                   </div>
                   <button type="button" role="menuitem" class="pm-phone" data-pm="think" id="pmThink"><span class="pm-ico">✦</span> Thinking <span class="pm-check" id="pmThinkCheck" hidden>✓</span></button>
-                  <button type="button" role="menuitem" class="pm-phone" data-pm="prefs" id="pmPrefs"><span class="pm-ico">☰</span> Instructions</button>
+                  <button type="button" role="menuitem" class="pm-phone" data-pm="prefs" id="pmPrefs" aria-label="Instructions"><span class="pm-ico"><svg class="air-ico" aria-hidden="true"><use href="/ui/icons.svg#i-instructions"></use></svg></span> Instructions</button>
                 </div>
               </div>
               <textarea id="input" rows="1" placeholder="" enterkeyhint="send" aria-label="Message"></textarea>
@@ -3172,7 +3167,9 @@ body.theme-light #hubMiniCard .btn{padding:3px 9px;font-size:10px;min-height:28p
         <button type="button" class="search-filter-chip on" data-proj="all" onclick="setSearchProjectFilter('all')">All</button>
       </div>
       <div class="search-filter-menu" id="searchFilterMenu">
-        <button type="button" class="search-filter-menu-btn" title="Filter & sort" aria-label="Filter menu" onclick="toggleSearchFilterMenu(event)">☰</button>
+        <button type="button" class="search-filter-menu-btn" title="Filter and sort" aria-label="Filter and sort" onclick="toggleSearchFilterMenu(event)">
+          <svg class="air-ico" aria-hidden="true"><use href="/ui/icons.svg#i-filter"></use></svg>
+        </button>
         <div class="search-filter-dd" id="searchFilterDd">
           <button type="button" data-sort="relevance" class="on" onclick="setSearchSort('relevance')">Relevance</button>
           <button type="button" data-sort="recent" onclick="setSearchSort('recent')">Most recent</button>
@@ -3659,6 +3656,10 @@ body.theme-light #hubMiniCard .btn{padding:3px 9px;font-size:10px;min-height:28p
 <script src="/ui/multiplayer_demo.js"></script>
 <script>
 const $=id=>document.getElementById(id);
+function airIco(name){
+  const id=String(name||'i-menu').replace(/[^a-z0-9-]/g,'');
+  return `<svg class="air-ico" aria-hidden="true"><use href="/ui/icons.svg#${id}"></use></svg>`;
+}
 const API=()=>location.protocol==='file:'?'http://127.0.0.1:8765':location.origin;
 let authToken=localStorage.getItem('airgpt_token')||'';
 let sessionNonce='';
@@ -4410,14 +4411,29 @@ async function openModelMenuFull(){
   const banner=sub?'':`<button type="button" class="dd-banner" onclick="showPricingModal()">✦ Netie Engine — unlock Max dual-brain &amp; cloud models</button>`;
   const tierRow=t=>`<button type="button" data-tier="${t}" class="${!localModelSel&&modelTier===t?'on':''}" onclick="selectAutoTier('${t}')"><strong>${MODEL_TIER_LABELS[t]}</strong><small>${t==='max'?'Full dual-brain reasoner':t==='high'?'Thinking on complex prompts':'Fast answers · no thinking'}</small></button>`;
   menu.innerHTML=banner+`<div class="dd-sec">Auto · Netie Engine</div>`+MODEL_TIERS.slice().reverse().map(tierRow).join('')+
-    `<div class="dd-sec">Local models</div><div id="ddLocalList"><button type="button" disabled><small>Scanning…</small></button></div>`+
+    `<div class="dd-sec">Local models</div><div id="ddLocalList"><button type="button" disabled><span class="ah-spin" data-slot="spinner" role="status" aria-label="Scanning local models"></span><small>Scanning…</small></button></div>`+
     `<button type="button" onclick="$('modelDd')?.classList.remove('open');openModelMarket('')"><strong>⊞ Browse marketplace</strong><small>Open-source models fitted to this device</small></button>`;
   dd.classList.add('open');$('projectDd')?.classList.remove('open');
+  const LOCAL_MODEL_SCAN_MS=10000;
   let items=[];
-  try{const d=await api('/api/marketplace?category=llm').then(r=>r.json());items=(d.items||[]).filter(it=>it.installed||it.detected)}catch(e){}
+  let scanTimedOut=false;
+  try{
+    const ctrl=new AbortController();
+    const t=setTimeout(()=>{scanTimedOut=true;ctrl.abort()},LOCAL_MODEL_SCAN_MS);
+    try{
+      const d=await api('/api/marketplace?category=llm',{signal:ctrl.signal}).then(r=>r.json());
+      items=(d.items||[]).filter(it=>it.installed||it.detected);
+    }finally{clearTimeout(t)}
+  }catch(e){}
   const list=$('ddLocalList');if(!list)return;
-  list.innerHTML=items.length?items.slice(0,8).map(it=>`<button type="button" class="dd-local ${localModelSel===it.id?'on':''}" data-call="selectLocalModel" data-args="${esc(JSON.stringify([it.id,it.name||it.id]))}"><span class="mp-logo">${esc((it.creator&&it.creator.logo)||'•')}</span><span><strong>${esc(it.name||it.id)}</strong><small>${esc(it.est_tps_label||'')}${it.good_for?' · '+esc(it.good_for):''}</small></span></button>`).join('')
-    :`<button type="button" onclick="$('modelDd')?.classList.remove('open');openModelMarket('')"><small>No local models yet — browse marketplace to install one</small></button>`;
+  if(items.length){
+    list.innerHTML=items.slice(0,8).map(it=>`<button type="button" class="dd-local ${localModelSel===it.id?'on':''}" data-call="selectLocalModel" data-args="${esc(JSON.stringify([it.id,it.name||it.id]))}"><span class="mp-logo">${esc((it.creator&&it.creator.logo)||'•')}</span><span><strong>${esc(it.name||it.id)}</strong><small>${esc(it.est_tps_label||'')}${it.good_for?' · '+esc(it.good_for):''}</small></span></button>`).join('');
+    return;
+  }
+  const reason=scanTimedOut
+    ?'No local models found. Add a model or check Ollama'
+    :'No local models yet. Browse the marketplace to install one.';
+  list.innerHTML=`<div class="ah-empty" data-slot="empty"><p class="ah-empty-title">${scanTimedOut?'Scan timed out':'No local models'}</p><p class="ah-blocked-reason">${reason}</p><button type="button" class="btn" data-call="openModelMenuFull">Scan again</button></div>`;
 }
 function showPricingModal(){
   $('modelDd')?.classList.remove('open');
@@ -5058,14 +5074,14 @@ function showCenterProjects(opts){
   }
   const q=questionOfTheDay(true);
   const invites=[
-    {id:'clipboard',kicker:'Clipboard',title:'Paste & go',body:'Type or paste a note here. It is saved in this chat.',ico:'📋'},
-    {id:'research',kicker:'Research',title:'Idea → paper',body:'Long markdown, figures, Word + IEEE PDF.',ico:'📄'},
-    {id:'rag',kicker:'Build',title:'Knowledge spaces',body:'Ingest, rebuild, Copilot pack, ops amend.',ico:'📚'},
-    {id:'projects',kicker:'Projects',title:'Open projects',body:'Lanes with their own memory & recents.',ico:'📁'},
-    {id:'openide',kicker:'OpenIDE',title:'Chat → code',body:'Monaco workspace with approve-before-write.',ico:'💻'},
-    {id:'openforge',kicker:'OpenForge',title:'Chat → chip',body:'NL spec to netlist + honest ngspice gate.',ico:'⬡'},
-    {id:'cortex',kicker:'Cortex',title:'Agent gears',body:'Idle / Assist / Deep with local audit.',ico:'◎'},
-    {id:'hosting',kicker:'Hosting',title:'Netie Engine',body:'Backends, CRM health, collab hosting.',ico:'☁'},
+    {id:'clipboard',kicker:'Clipboard',title:'Paste & go',body:'Type or paste a note here. It is saved in this chat.',ico:'i-clipboard'},
+    {id:'research',kicker:'Research',title:'Idea → paper',body:'Long markdown, figures, Word + IEEE PDF.',ico:'i-file-text'},
+    {id:'rag',kicker:'Build',title:'Knowledge spaces',body:'Ingest, rebuild, Copilot pack, ops amend.',ico:'i-book'},
+    {id:'projects',kicker:'Projects',title:'Open projects',body:'Lanes with their own memory & recents.',ico:'i-folder'},
+    {id:'openide',kicker:'OpenIDE',title:'Chat → code',body:'Monaco workspace with approve-before-write.',ico:'i-code'},
+    {id:'openforge',kicker:'OpenForge',title:'Chat → chip',body:'NL spec to netlist + honest ngspice gate.',ico:'i-cpu'},
+    {id:'cortex',kicker:'Cortex',title:'Agent gears',body:'Idle / Assist / Deep with local audit.',ico:'i-brain'},
+    {id:'hosting',kicker:'Hosting',title:'Netie Engine',body:'Backends, CRM health, collab hosting.',ico:'i-cloud'},
   ];
   $('chat').innerHTML=`<div class="center-empty chat-page-enter" id="airgptWelcome">
     <div class="hero-brand">AirGPT</div>
@@ -5075,7 +5091,7 @@ function showCenterProjects(opts){
       <div class="projects-label">Try something</div>
       <div class="invite-grid">${invites.map(inv=>`
         <button type="button" class="invite-card" data-invite="${inv.id}">
-          <div class="inv-head"><span class="inv-ico" aria-hidden="true">${inv.ico}</span><div class="inv-kicker">${esc(inv.kicker)}</div></div>
+          <div class="inv-head"><span class="inv-ico" aria-hidden="true">${airIco(inv.ico)}</span><div class="inv-kicker">${esc(inv.kicker)}</div></div>
           <h3>${esc(inv.title)}</h3>
           <p>${esc(inv.body)}</p>
         </button>`).join('')}</div>
@@ -6177,7 +6193,7 @@ function setGroupBy(mode){
   }
   loadVaultTree();
 }
-let navSecCollapsed=JSON.parse(localStorage.getItem('airgpt_nav_sec')||'{"build":false,"agents":true,"platform":true}');
+let navSecCollapsed=JSON.parse(localStorage.getItem('airgpt_nav_sec')||'{"build":false,"agents":true,"platform":false}');
 function staggerNavSecItems(body){
   if(!body)return;
   body.querySelectorAll('.nav-item').forEach((el,i)=>{
@@ -9189,15 +9205,18 @@ async function showAppsHubPage(quiet){
     const stopBtn=a.managed&&on
       ?`<button type="button" class="btn" data-call="appsHubStop" data-arg="${esc(a.id)}">Stop</button>`:'';
     const openNow=on||a.open==='panel';
+    const blocked=!!a.url&&a.kind!=='self'&&!openNow&&!a.can_start;
     const openBtn=a.url
       ?(a.kind==='self'
         ?`<button type="button" class="btn primary" onclick="window.open(location.origin+'/','_blank','noopener')">Open</button>`
         :(openNow||a.can_start
           ?`<button type="button" class="btn ${on?'primary':''}" data-call="appsHubOpen" data-arg="${esc(a.id)}">${openNow?'Open':'Start & open'}</button>`
-          :`<button type="button" class="btn" disabled title="Not running, and AirGPT cannot start it. Start it yourself, then reload this page.">Open</button>`)):'';
+          :'')):'';
+    const blockedHtml=blocked?appsHubBlockedHtml(a):'';
     return `<div class="apps-hub-card" data-app="${esc(a.id)}">
-      <div class="ah-top"><h4>${esc(a.name||a.id)}</h4><span class="ah-dot ${dot}" title="${esc(st)}"></span></div>
+      <div class="ah-top"><h4>${esc(a.name||a.id)}</h4><span class="ah-badge" data-slot="badge" data-state="${dot||'off'}">${esc(st)}</span><span class="ah-dot ${dot}" title="${esc(st)}"></span></div>
       <div class="ah-port">:${esc(String(a.port))} · ${esc(a.kind||'')} · ${esc(st)}</div>
+      ${blockedHtml}
       <div class="ah-actions">${openBtn||startBtn}${stopBtn||''}</div>
     </div>`;
   }).join('')||'<p class="hint">No apps in registry.</p>';
@@ -9313,6 +9332,22 @@ async function cortexPkgDelete(id){
     toast(r.ok?'Deleted':_explainedToast(r.detail||r.error));
     showAppsHubPage(true);
   }catch(e){toast('Delete failed')}
+}
+function appsHubBlockedHtml(a){
+  const reason='Not running, and AirGPT cannot start it. Start it yourself, then reload this page.';
+  const hint=String(a.launch_hint||'').trim();
+  const cmd=hint
+    ?`<div class="ah-hint"><code class="ah-hint-cmd">${esc(hint)}</code><button type="button" class="btn" data-call="appsHubCopyHint" data-args="${esc(JSON.stringify([hint]))}">Copy command</button></div>`
+    :'';
+  return `<p class="ah-blocked-reason">${reason}</p>${cmd}<div class="ah-actions"><button type="button" class="btn" data-call="showAppsHubPage" data-arg="1">Check again</button></div>`;
+}
+function appsHubCopyHint(text){
+  const s=String(text||'');
+  if(!s)return;
+  const done=()=>toast('Copied the start command');
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(s).then(done).catch(()=>toast('Copy failed: select the command and copy it'));
+  }else toast('Copy failed: select the command and copy it');
 }
 async function appsHubStart(id){
   try{const r=await api('/api/apps/start',{method:'POST',body:JSON.stringify({id})}).then(x=>x.json());
@@ -13081,13 +13116,15 @@ function syncCollapseChevrons(){
   const sideCollapsed=app?.classList.contains('side-collapsed');
   const phoneOpen=$('side')?.classList.contains('open');
   if(sc){
-    sc.textContent=(isPhoneSideDrawer()?phoneOpen: !sideCollapsed)?'‹':'›';
-    sc.title=(isPhoneSideDrawer()?phoneOpen:!sideCollapsed)?'Collapse sidebar':'Expand sidebar';
+    const expanded=isPhoneSideDrawer()?phoneOpen:!sideCollapsed;
+    sc.title=expanded?'Collapse sidebar':'Expand sidebar';
+    sc.setAttribute('aria-label',expanded?'Collapse sidebar':'Expand sidebar');
+    sc.classList.toggle('is-collapsed',!expanded);
   }
-  const top=$('sideToggleTop');
-  if(top){
-    top.title=sideCollapsed?'Expand left panel':'Collapse left panel';
-    top.setAttribute('aria-pressed',sideCollapsed?'false':'true');
+  const menu=$('menuBtn');
+  if(menu){
+    menu.title=sideCollapsed?'Show the left panel':'Hide the left panel';
+    menu.setAttribute('aria-pressed',sideCollapsed?'false':'true');
   }
   const closeBtn=$('connectCloseBtn');
   if(closeBtn)closeBtn.hidden=true;
