@@ -4009,7 +4009,7 @@ async function api(path,opts={}){
       lines.push((i+1)+') ['+ev.t+'] '+ev.type+(ev.panel?' · settings:'+ev.panel:'')+(ev.view?' · view:'+ev.view:''));
       if(ev.detail&&Object.keys(ev.detail).length)lines.push('   '+JSON.stringify(ev.detail).slice(0,300));
     });
-    lines.push('','Images were kept in this browser session; paste/download them into the email if your client supports attachments.');
+    lines.push('','Images are in the downloaded JSON. Nothing was sent.');
     return lines.join('\n');
   }
   function downloadBundle(desc){
@@ -4029,10 +4029,10 @@ async function api(path,opts={}){
     const d=document.createElement('div');d.id='bugDialog';
     d.innerHTML=`<h4>🐞 End report &amp; send</h4>
       <textarea id="bugDesc" placeholder="Summarize the bug (optional — audit trail is already attached)…"></textarea>
-      <div class="meta">${snap.regions.length} region(s) · ${snap.images.length} image(s) · ${snap.events.length} audited actions<br>Sending needs a configured destination.</div>
+      <div class="meta">${snap.regions.length} region(s) · ${snap.images.length} image(s) · ${snap.events.length} audited actions<br>Nothing is sent. Save writes a JSON file on this computer.</div>
       <div class="row">
         <button type="button" class="btn" onclick="__bugDiscard()">Discard</button>
-        <button type="button" class="btn primary" onclick="__bugSend()">Send</button>
+        <button type="button" class="btn primary" onclick="__bugSend()">Save JSON</button>
       </div>`;
     document.body.appendChild(d);d.style.display='block';
     window.__bugPending=snap;
@@ -4047,15 +4047,17 @@ async function api(path,opts={}){
   }
   function send(){
     const pending=window.__bugPending||session;if(!pending)return;
+    session=pending;
     const desc=(document.getElementById('bugDesc')||{}).value||'';
     const attempt=bugReportAttempt(desc);
     pending.events=pending.events||[];
     pending.events.push({t:nowIso(),type:attempt.log.type,detail:{error:attempt.log.error}});
+    downloadBundle(desc);
     stopListeners();
     session=null;window.__bugPending=null;
     const d=document.getElementById('bugDialog');if(d)d.remove();
     syncUi();
-    if(typeof toast==='function')toast(attempt.error);
+    if(typeof toast==='function')toast('No report destination is configured. Saved the audit on this computer.');
   }
   window.startBugReport=startBugReport;
   window.bugReportMarkRegion=bugReportMarkRegion;
