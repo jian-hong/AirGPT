@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Iterator
 
 from rag import authority, goal, retrieve, sira, store
+from rag.cite_ground import apply_pair, cite_ground_enabled
 
 # Sufficiency floor for the corrective loop: fraction of salient query tokens
 # that must appear in the evidence set before generation proceeds.
@@ -707,15 +708,21 @@ def extractive_answer(query: str, hits: list[dict], *, model_failed: bool = Fals
     cites = ", ".join(f"[{i}] {_display_path(h.get('path'))}" for i, h in enumerate(hits[:5], start=1))
     if model_failed:
         # The badge says the LLM is ON, so "turn LLM ON" is the wrong advice here.
-        return (
+        text = (
             f"{body}\n\n"
             f"(The AI model could not be reached, so this short answer is taken straight from your documents. "
             f"Sources: {cites}.)"
         )
-    return (
-        f"{body}\n\n"
-        f"(Offline extractive answer, turn LLM ON for a fuller grounded reply. Sources: {cites}.)"
-    )
+    else:
+        text = (
+            f"{body}\n\n"
+            f"(Offline extractive answer, turn LLM ON for a fuller grounded reply. Sources: {cites}.)"
+        )
+    # Flag off: text is the string above, citations included. Flag on: a sentence
+    # the cited chunk does not support loses its [n] marker.
+    if cite_ground_enabled():
+        text, _kept = apply_pair(text, hits, hits, allow_cortex=True)
+    return text
 
 
 EVIDENCE_START = "[EVIDENCE_START]"
@@ -2772,7 +2779,10 @@ def _answer_events(
         "lane": "retrieval",
         "web_used": web_used,
     }
-    yield {"type": "citations", "citations": citations}
+    # Flag off: this event is the citation list, emitted here, unchanged.
+    # Flag on: the list is emitted after the answer is grounded, further down.
+    if not cite_ground_enabled():
+        yield {"type": "citations", "citations": citations}
 
     # No usable evidence (unsupported or abstained) means no model call: the model has
     # nothing to ground an answer on, so the answer is the measured gap, in plain words.
@@ -2795,6 +2805,9 @@ def _answer_events(
             text = refuse + "\n\n" + text
         if web_note:
             text += "\n\n" + web_note
+        if cite_ground_enabled():
+            text, citations = apply_pair(text, citations, evidence_hits, allow_cortex=True)
+            yield {"type": "citations", "citations": citations}
         for piece in _chunk_text(text):
             yield {"type": "delta", "text": piece}
         yield {
@@ -2905,6 +2918,10 @@ def _answer_events(
     if web_note:
         text += "\n\n" + web_note
         yield {"type": "delta", "text": "\n\n" + web_note}
+
+    if cite_ground_enabled():
+        text, citations = apply_pair(text, citations, evidence_hits, allow_cortex=True)
+        yield {"type": "citations", "citations": citations}
 
     # Only real LLM output can hallucinate; extractive text is grounded by construction.
     if str(model).startswith("extractive"):
