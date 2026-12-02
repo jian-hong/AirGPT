@@ -2,6 +2,17 @@
 
 Append-only. Never edited, only added to. Newest first.
 
+## 2026-12-02 -- AIRGPT-UI-02: one icon per action, no shared hamburger (#107)
+
+- Removed the duplicate top-bar hamburger (`sideToggleTop`). `menu-btn` is
+  the one panel icon, 36px desktop and 44px on touch, and calls the same
+  sidebar toggle on phone and desktop.
+- Group chats, filter, instructions, and collapse each have their own
+  Lucide icon plus aria-label. Invite cards use the same sprite instead of
+  emoji. Sprite: `ui/icons.svg` (ISC notice in THIRD_PARTY_NOTICES.md).
+- Playwright: `tests/ui/test_icons.spec.ts` / `tests/ui/test_icons.py`.
+  Offline, no model call.
+
 ## 2026-12-02 -- AIRGPT-UI-01: stopped Apps hub cards state why Open is missing (#106)
 
 - A local app that is not running and that AirGPT cannot start no longer
