@@ -259,9 +259,20 @@ def test_repeated_inline_styles_use_matching_classes():
         assert cls in outside
 
 
+def _without_legal_gate(script: str) -> str:
+    """The guest lane inserted the clickwrap into the existing boot script."""
+    start = script.find("/* ---- LEGAL-02: first-run clickwrap")
+    boot = script.find("async function bootApp(force){")
+    if start >= 0 and boot > start:
+        script = script[:start] + script[boot:]
+    return script.replace("  await ensureLegalGate();\n", "")
+
+
 def test_scripts_and_onclick_are_unchanged():
     old = base_index()
-    assert script_tags(PAGE) == script_tags(old)
+    old_scripts = script_tags(old)
+    new_scripts = [_without_legal_gate(s) for s in script_tags(PAGE)]
+    assert new_scripts == old_scripts
     old_clicks = re.findall(r'onclick\s*=\s*(?:"[^"]*"|\'[^\']*\')', old)
     new_clicks = re.findall(r'onclick\s*=\s*(?:"[^"]*"|\'[^\']*\')', PAGE)
     assert new_clicks == old_clicks

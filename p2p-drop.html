@@ -49,6 +49,7 @@
     .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;margin-top:12px}
     .tile{border:0;padding:0;border-radius:16px;overflow:hidden;aspect-ratio:1;cursor:pointer;background:#111827}
     .tile img{width:100%;height:100%;object-fit:cover;display:block}
+    .tile.blocked{cursor:not-allowed;color:var(--muted);font-size:.8rem;padding:8px}
     .toast{
       position:fixed;left:50%;top:16px;transform:translateX(-50%) translateY(-120%);
       background:rgba(17,24,39,.95);border:1px solid var(--stroke);padding:10px 14px;border-radius:12px;
@@ -57,6 +58,10 @@
     .toast.show{transform:translateX(-50%) translateY(0)}
     .note{font-size:.8rem;color:var(--muted);line-height:1.5}
     .note strong{color:#cbd5e1}
+    .legal-links{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 18px;margin:6px 0 4px;font-size:.8rem}
+    .legal-links a{color:var(--muted);text-decoration:underline;text-underline-offset:2px;padding:6px 2px}
+    .legal-links a:hover{color:var(--text)}
+    .legal-links a:focus-visible{color:var(--text);outline:2px solid var(--blue);outline-offset:2px;border-radius:4px}
   </style>
 </head>
 <body>
@@ -86,6 +91,12 @@
       <strong>Company laptop?</strong> This page makes only outbound connections (like visiting a website). No Windows Firewall rule needed.<br><br>
       <strong>Steps:</strong> 1) Pick a secret room code · 2) Open this same page on iPhone/iPad · 3) Join same code · 4) Send photos
     </div>
+
+    <nav class="legal-links" aria-label="Legal">
+      <a href="/legal/terms" target="_blank" rel="noopener" aria-label="Terms (opens in a new tab)">Terms</a>
+      <a href="/legal/privacy" target="_blank" rel="noopener" aria-label="Privacy (opens in a new tab)">Privacy</a>
+      <a href="/legal/contact" target="_blank" rel="noopener" aria-label="Contact (opens in a new tab)">Contact</a>
+    </nav>
   </div>
 
   <div class="toast" id="toast"></div>
@@ -116,22 +127,45 @@
       return (s || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24);
     }
 
+    // Everything a peer sends (name, dataUrl) is untrusted. It is only ever
+    // applied through DOM properties, never through innerHTML or string markup.
+    function safeFileName(name, fallback) {
+      const s = (typeof name === 'string' ? name : '')
+        .replace(/[\p{Cc}\p{Cf}\\/]/gu, '_')
+        .replace(/^\.+/, '')
+        .trim()
+        .slice(0, 120);
+      return s || fallback;
+    }
+
     function addThumb(dataUrl, name) {
+      const label = safeFileName(name, 'photo.jpg');
       const btn = document.createElement('button');
       btn.className = 'tile';
       btn.type = 'button';
-      const img = document.createElement('img');
-      // Only real image data URLs; anything else from a peer is refused, and said so.
-      if (String(dataUrl).length > 15e6 || !/^data:image\/(png|jpe?g|gif|webp);base64,[a-z0-9+\/=]+$/i.test(String(dataUrl))) return false;
-      img.src = dataUrl;
-      img.alt = String(name || '');
-      btn.appendChild(img);
-      btn.onclick = () => {
-        const a = document.createElement('a');
-        a.href = dataUrl;
-        a.download = name || 'photo.jpg';
-        a.click();
-      };
+      // SHELL-05: name and data URL are DOM properties, never markup. The allow-list
+      // is the stricter image check (png/jpeg/gif/webp, base64, size cap). Anything
+      // else is a blocked tile, not a silent drop and not an <img src>.
+      const showable = typeof dataUrl === 'string'
+        && dataUrl.length <= 15e6
+        && /^data:image\/(png|jpe?g|gif|webp);base64,[a-z0-9+\/=]+$/i.test(dataUrl);
+      if (showable) {
+        const img = document.createElement('img');
+        img.alt = label;
+        img.src = dataUrl;
+        btn.appendChild(img);
+        btn.onclick = () => {
+          const a = document.createElement('a');
+          a.href = dataUrl;
+          a.download = label;
+          a.click();
+        };
+      } else {
+        btn.classList.add('blocked');
+        btn.disabled = true;
+        btn.title = label;
+        btn.textContent = 'Not an image';
+      }
       grid.prepend(btn);
       return true;
     }

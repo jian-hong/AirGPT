@@ -69,6 +69,9 @@ class HubAccessBarHonestyStaticTest(unittest.TestCase):
         self.assertIn("/api/bundle", clipdrop._HOST_ONLY_PREFIXES)
         self.assertIn("/api/space/", clipdrop._HOST_ONLY_PREFIXES)
         self.assertIn("/api/push/", clipdrop._HOST_ONLY_PREFIXES)
+        # S1-02 (F92a): export, keystroke notes, and the Netie account stay closed.
+        for prefix in ("/api/export", "/api/input-notes", "/api/netie"):
+            self.assertIn(prefix, clipdrop._HOST_ONLY_PREFIXES)
 
     def test_min_tests_stays_380(self):
         wf = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")

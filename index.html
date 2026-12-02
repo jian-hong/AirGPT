@@ -28,6 +28,7 @@
 <noscript><link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet"/></noscript>
 <link rel="stylesheet" href="/ui/tokens.css"/>
 <link rel="stylesheet" href="/ui/base.css"/>
+<link rel="stylesheet" href="/ui/legal.css"/>
 <link rel="stylesheet" href="/ui/phone.css"/>
 <link rel="stylesheet" href="/ui/touch.css"/>
 <link rel="stylesheet" href="/ui/icons.css"/>
@@ -177,6 +178,13 @@
         </button>
         </div>
       </div>
+      <!-- LEGAL-03: inside the always-visible nav block (not the drawer's bottom edge, which the
+           phone layout currently pushes below the viewport), so the phone drawer reaches it. -->
+      <nav class="side-legal legal-links" id="sideLegal" aria-label="Legal">
+        <a href="/legal/terms" target="_blank" rel="noopener" aria-label="Terms (opens in a new tab)">Terms</a>
+        <a href="/legal/privacy" target="_blank" rel="noopener" aria-label="Privacy (opens in a new tab)">Privacy</a>
+        <a href="/legal/contact" target="_blank" rel="noopener" aria-label="Contact (opens in a new tab)">Contact</a>
+      </nav>
     </div>
     <div class="side-scroll" id="sideScrollChats">
       <div class="side-section" id="historySection">
@@ -523,6 +531,11 @@
           <div class="settings-section">
             <h4>Privacy</h4>
             <p class="hint">Data Sharing: <strong>Off (local-first)</strong> — codebase &amp; prompts stay on this host. Business sync is opt-in later.</p>
+            <p class="hint legal-links" id="settingsLegalLinks">
+              <a href="/legal/terms" target="_blank" rel="noopener" aria-label="Terms (opens in a new tab)">Terms</a> ·
+              <a href="/legal/privacy" target="_blank" rel="noopener" aria-label="Privacy (opens in a new tab)">Privacy</a> ·
+              <a href="/legal/contact" target="_blank" rel="noopener" aria-label="Contact (opens in a new tab)">Contact</a>
+            </p>
           </div>
           <div class="settings-section">
             <h4>On-device taste</h4>
@@ -807,6 +820,34 @@
     </div>
   </div>
 </div>
+<!-- LEGAL-02: first-run clickwrap. Shown only to the host while the current legal/VERSION is
+     unaccepted. No close button on purpose; Escape does not dismiss it (see ensureLegalGate()). -->
+<div class="legal-gate" id="legalGate" hidden>
+  <div class="legal-gate-box" id="legalGateBox" role="dialog" aria-modal="true" aria-labelledby="legalGateTitle" aria-describedby="legalGateDesc" tabindex="-1">
+    <h2 id="legalGateTitle">Before you start</h2>
+    <div id="legalGateChecking" role="status" hidden>
+      <p>Checking your agreement status...</p>
+    </div>
+    <div id="legalGateForm">
+      <p id="legalGateDesc">Please read the
+        <a href="/legal/terms" target="_blank" rel="noopener">Terms of Use</a> and the
+        <a href="/legal/privacy" target="_blank" rel="noopener">Privacy notice</a>
+        (opens in a new tab). <span id="legalGateVer"></span></p>
+      <label class="legal-gate-check"><input type="checkbox" id="legalAge"/> <span>I am 18 or older</span></label>
+      <label class="legal-gate-check"><input type="checkbox" id="legalAccept"/> <span>I accept the Terms and Privacy notice</span></label>
+      <p class="legal-gate-err" id="legalGateErr" role="alert" hidden></p>
+      <div class="legal-gate-actions">
+        <button type="button" class="btn primary" id="legalAcceptBtn" disabled>Accept</button>
+      </div>
+    </div>
+    <div id="legalGateRetry" hidden>
+      <p role="alert">Could not check your agreement status.</p>
+      <div class="legal-gate-actions">
+        <button type="button" class="btn primary" id="legalRetryBtn">Retry</button>
+      </div>
+    </div>
+  </div>
+</div><!-- /legalGate -->
 <div class="toast" id="toast"></div>
 
 <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
@@ -14110,9 +14151,139 @@ $('notesToggleBtn').onclick=async()=>{await toggleNotesRecording();refreshNotesL
   s.src='/wasm_gate.js';s.async=true;document.head.appendChild(s);
 })();
 
+/* ---- LEGAL-02: first-run clickwrap -----------------------------------------------------
+   Shown only when the server says is_host && !accepted (accepted = the stored consent matches
+   the current legal/VERSION). A guest / phone is never gated.
+   HONEST LIMIT: this gates the UI and records consent. It does not stop a local HTTP client:
+   a script, a test or curl on this PC keeps using the API whether or not this was accepted,
+   and the server never refuses a request because the consent record is missing.
+   Fail closed on the host UI: if the status call fails on a loopback origin the dialog stays up
+   in a Retry state. A failed call elsewhere (phone, LAN) never blocks anything.
+   Called once, from bootApp(), before the UI is initialised; every boot path goes through it. */
+const _legalHostOrigin=()=>location.protocol!=='file:'&&/^(127\.0\.0\.1|localhost|\[::1\])$/.test(location.hostname);
+let _legalGateP=null,_legalKeyTrap=null,_legalInerted=[];
+function ensureLegalGate(){return _legalGateP||(_legalGateP=_legalGateRun())}
+async function _legalStatus(){
+  const ctl=typeof AbortController==='function'?new AbortController():null;
+  const t=ctl?setTimeout(()=>ctl.abort(),8000):0;
+  try{
+    const r=await fetch(API()+'/api/legal/status',{cache:'no-store',headers:handshakeHeaders(),signal:ctl?ctl.signal:undefined});
+    if(!r.ok)throw new Error('legal status '+r.status);
+    const d=await r.json();
+    if(!d||typeof d.accepted!=='boolean'||typeof d.is_host!=='boolean')throw new Error('legal status shape');
+    return d;
+  }finally{if(t)clearTimeout(t)}
+}
+async function _legalGateRun(){
+  for(;;){
+    // Host UI only: say something right away instead of leaving a blank, unbooted app on screen
+    // while the status call is in flight (it can take up to the 8 s timeout).
+    if(_legalHostOrigin())_legalGateShowChecking();
+    let st=null;
+    try{st=await _legalStatus()}catch(e){st=null}
+    if(st){
+      if(st.is_host&&!st.accepted){await _legalGateAsk(st.version);_legalGateClose();_legalFocusApp();return}
+      _legalGateClose();
+      return;
+    }
+    if(!_legalHostOrigin()){_legalGateClose();return}
+    await _legalGateRetry();
+  }
+}
+function _legalPane(name){
+  $('legalGateChecking').hidden=name!=='checking';
+  $('legalGateForm').hidden=name!=='form';
+  $('legalGateRetry').hidden=name!=='retry';
+}
+function _legalGateShowChecking(){
+  _legalGateOpen();
+  _legalPane('checking');
+  $('legalGateBox').focus();
+}
+function _legalFocusApp(){
+  // The dialog had focus; without this it falls back to <body> and the next Tab starts at the top.
+  const el=$('input');
+  if(el&&!el.disabled&&el.getClientRects().length){el.focus({preventScroll:true});return}
+  const m=$('main');
+  if(m){m.setAttribute('tabindex','-1');m.focus({preventScroll:true})}
+}
+function _legalFocusables(){
+  const pane=$('legalGateForm').hidden?$('legalGateRetry'):$('legalGateForm');
+  if(pane.hidden)return[];
+  return [...pane.querySelectorAll('a[href],button:not([disabled]),input:not([disabled])')];
+}
+function _legalFocusGuard(e){
+  const box=$('legalGateBox');
+  if(!$('legalGate').hidden&&!box.contains(e.target))(_legalFocusables()[0]||box).focus();
+}
+function _legalGateOpen(){
+  const g=$('legalGate');
+  if(!g.hidden)return;
+  g.hidden=false;
+  _legalInerted=[...document.body.children].filter(el=>el!==g&&!/^(SCRIPT|STYLE|LINK)$/.test(el.tagName)&&!el.inert);
+  _legalInerted.forEach(el=>{el.inert=true});
+  _legalKeyTrap=e=>{
+    // First on the path (window, capture), so nothing the app listens for fires behind the dialog:
+    // Ctrl+U (file picker), Ctrl+Shift+Space, the Escape handlers, the autocomplete keys. Default
+    // actions are untouched, so Space still ticks a box and Enter still presses the focused button.
+    e.stopPropagation();
+    if(e.key==='Escape'){e.preventDefault();return}
+    if(e.key!=='Tab')return;
+    const f=_legalFocusables();
+    if(!f.length||!$('legalGateBox').contains(document.activeElement)){e.preventDefault();(f[0]||$('legalGateBox')).focus();return}
+    if(e.shiftKey&&document.activeElement===f[0]){e.preventDefault();f[f.length-1].focus()}
+    else if(!e.shiftKey&&document.activeElement===f[f.length-1]){e.preventDefault();f[0].focus()}
+  };
+  window.addEventListener('keydown',_legalKeyTrap,true);
+  document.addEventListener('focusin',_legalFocusGuard,true);
+}
+function _legalGateClose(){
+  const g=$('legalGate');
+  if(g.hidden)return;
+  g.hidden=true;
+  if(_legalKeyTrap){window.removeEventListener('keydown',_legalKeyTrap,true);_legalKeyTrap=null}
+  document.removeEventListener('focusin',_legalFocusGuard,true);
+  _legalInerted.forEach(el=>{el.inert=false});
+  _legalInerted=[];
+}
+function _legalGateAsk(version){
+  return new Promise(resolve=>{
+    _legalGateOpen();
+    _legalPane('form');
+    const age=$('legalAge'),acc=$('legalAccept'),btn=$('legalAcceptBtn'),err=$('legalGateErr');
+    age.checked=false;acc.checked=false;btn.disabled=true;err.hidden=true;
+    $('legalGateVer').textContent=version?('Version '+version+'.'):'';
+    const sync=()=>{btn.disabled=!(age.checked&&acc.checked)};
+    age.onchange=sync;acc.onchange=sync;
+    btn.onclick=async()=>{
+      if(btn.disabled)return;
+      btn.disabled=true;err.hidden=true;
+      try{
+        const r=await fetch(API()+'/api/legal/accept',{method:'POST',headers:{...handshakeHeaders(),'Content-Type':'application/json'},body:JSON.stringify({age_ok:true})});
+        if(r.status===200){resolve();return}
+        throw new Error('accept '+r.status);
+      }catch(e){
+        err.textContent='Could not record your acceptance. Please try again.';err.hidden=false;sync();
+      }
+    };
+    age.focus();
+  });
+}
+function _legalGateRetry(){
+  return new Promise(resolve=>{
+    _legalGateOpen();
+    _legalPane('retry');
+    const b=$('legalRetryBtn');
+    b.disabled=false;
+    b.onclick=()=>{b.disabled=true;resolve()};
+    b.focus();
+  });
+}
+
 async function bootApp(force){
   if(appReady&&!force)return;
   appReady=true;
+  await ensureLegalGate();
   hideLogin();
   initMermaid();
   applyPhoneClientUi();

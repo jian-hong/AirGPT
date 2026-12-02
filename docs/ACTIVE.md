@@ -119,9 +119,10 @@ What exists in this repo and where. Update when structure changes, not when stat
 - `ui/icons.svg` + `ui/icons.css` -- Lucide sprite. Menu, group, filter,
   instructions and collapse each have their own icon; invite cards use it
   too. Icon buttons 36px, 44px on touch.
-- `ui/tokens.css`, `ui/base.css`, `ui/components.css` -- shell tokens and the
-  styles that used to live in the two `index.html` style blocks. Tokens
-  (`--airgpt-*`) load first, then base, then phone/touch/icons, then
+- `ui/tokens.css`, `ui/base.css`, `ui/legal.css`, `ui/components.css` -- shell
+  tokens and the styles that used to live in the two `index.html` style blocks.
+  Tokens (`--airgpt-*`) load first, then base, then `ui/legal.css` (clickwrap
+  and legal links, outside the phone rules), then phone/touch/icons, then
   components. Repeated static inline styles are classes on the component
   sheet. Scripts stay in `index.html`.
 - Rendering: `renderMd` caps KaTeX (`_KATEX_SAFE`, a TeX length limit,
@@ -296,3 +297,20 @@ What exists in this repo and where. Update when structure changes, not when stat
   `width`/`height` and `full_width`/`full_height`. Confirm gate unchanged.
   Tests: `tests/test_desktop_computer_use.py`,
   `tests/test_desktop_click_bench.py`.
+- `clipdrop._HOST_ONLY_PREFIXES` (26) plus `_is_host_only_write` (licence
+  and legal-accept writes) are the guest boundary; it is still a deny-list
+  (DR-0003 allowlist is `proposed`). `/data/` serves a guest only `files/`
+  and `thumbs/` (`_guest_may_read_data`). Pinned by
+  `tests/test_guest_boundary.py`.
+- `legal/` -- `terms.md`, `privacy.md`, `privacy-summary.md`, `contact.md`,
+  `VERSION`. Served as escaped HTML at `/legal/{terms,privacy,contact}`
+  (`clipdrop._md_render`; dir overridable with `AIRGPT_LEGAL_DIR`). Host
+  clickwrap: `GET /api/legal/status`, host-only `POST /api/legal/accept`,
+  record in `data/legal_consent.json`; re-prompts when `legal/VERSION`
+  changes. Every claim in `privacy.md` must stay true of the code.
+  `tests/test_legal_surface.py`.
+- `ai_engine.py` DeepSeek lane: ids are `DEEPSEEK_CHAT_MODEL` /
+  `DEEPSEEK_REASONER_MODEL` (env overrides); reasoner has
+  `REASONER_DEADLINE_S`; failures go through `classify_provider_error`.
+  The direct cascade is a sanctioned offline mode (F1); the agent loop
+  stays Cortex's. `tests/test_model_lane.py`.

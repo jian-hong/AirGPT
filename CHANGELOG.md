@@ -2,6 +2,11 @@
 
 Append-only. Never edited, only added to. Newest first.
 
+## 2026-12-02 -- Combine guest lane with UI-03 and phone push
+
+- Legal clickwrap rules live in `ui/legal.css`, linked after `ui/base.css` and before `ui/phone.css`. `index.html` still has no `<style` tag. The phone grid rules in `ui/base.css` stay the SHELL-04 block.
+- `/api/push/pending`, `/api/push/notify`, `/legal/*`, `/api/legal/status`, and `/api/legal/accept` all stay. The host-only prefix list is 27, including `/api/netie` and `/api/push/`.
+
 ## 2026-12-02 -- AIRGPT-UI-03: extract CSS and tokens from index.html (#108)
 
 - Both `<style>` blocks moved out of `index.html` into `ui/base.css` and
@@ -708,6 +713,33 @@ decisions and were not built (PARKING_LOT P14-P19, PR #91 body).
 - `oracle_bench` stamps `ontology_version` into the fingerprint `extra`. The
   n=320 `hybrid_max` score was NOT re-run (FRTR-bench is not in the clone).
 - Research survey and routing: `docs/subagents_findings/2026-11-12_rag-survey-auto-ontology.md`.
+
+## 2026-10-06 -- Guest boundary, phone shell, legal surface, direct model lane (Wave Bound-2)
+
+Founder YES on four lanes after the F91-F103 intake. Five commits on
+`fix/guest-boundary-and-phone-shell`, each verified by a different run than
+the writer, none pushed. Full suite on the combined tree: 989 passed, 8
+skipped, 1 failed (`test_openvault_mesh` live handshake against a running
+OpenVault, unrelated). Baseline before: 705 / 8 / 0.
+
+- EPIC-D10 #71 reopened, S1-02 #77: `/api/export`, `/api/input-notes`,
+  `/api/netie` host-only (prefixes 17 -> 20); licence writes host-only;
+  `/data/` serves a guest only `files/` and `thumbs/`; PATCH runs the same
+  gates as POST; `host_email` hidden from guests on `/api/auth/status`.
+  Before this, any joined guest could download `env.local` and the token and
+  passcode-hash files and start the keystroke recorder.
+- EPIC-D09 #56 reopened, SHELL-04 #78 / SHELL-05 #79: phone layout no longer
+  zero-width at 760px and below; the p2p page no longer writes peer file names
+  through `innerHTML`.
+- EPIC-D12 #80, LEGAL-01..04 #86-#89: `/legal/*` pages, first-run clickwrap
+  with a self-attested 18+ box, links on every page, `privacy.md` rewritten
+  from the code (17 of 30 old claims were false). `legal/VERSION` 0.2.0.
+- EPIC-D13 #81, MODEL-01..04 #82-#85: DeepSeek ids from one constant (docs
+  read 2026-10-06; not called live, no key), reasoner has a 90 s wall-clock
+  deadline and keeps the finished draft, provider errors say what failed.
+- Not done and not authorized: F92b (Host/Origin, CORS, tunnel-host
+  detection), F95-F98, F100-F103, F105 (Google `gemini-2.0-flash` id), F106
+  (behaviours the privacy notice now discloses). See PRD-001 ledger F91-F106.
 
 ## 2026-09-11 -- Connect stays in Settings; LTX2 mock dumps ignored
 
