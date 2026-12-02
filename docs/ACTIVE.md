@@ -197,6 +197,16 @@ What exists in this repo and where. Update when structure changes, not when stat
   chunk shares no other question word; its chunks are ordered by the other
   channels. `dense_weight()`: the vector channel weighs 0.6 under the hash
   embedder, 1.0 with a real model (`tests/test_dense_weight.py`).
+- `rag/rerank.py` `AIRGPT_RERANK` (default off) and `rag/cite_ground.py`
+  `AIRGPT_CITE_GROUND` (default off). Rerank, when on, blends lexical
+  similarity at 0.3 with a model score at 0.7 over 64 candidates and does not
+  drop the exact-term or name channel's first chunk; a missing model keeps RRF
+  order and is not downloaded (`tests/RAG/rerank_bench.py`). Citation
+  grounding, when on, scores each sentence against the chunk it cites (cosine
+  only when vectors were dotted here, otherwise lexical overlap; threshold
+  0.63 ×0.8 down to just above 0.3; at most 4 chunks) and a failure loses its
+  `[n]` marker (`tests/RAG/cite_bench.py`, `tests/test_cite_ground.py`). Flag
+  off leaves today's retrieval order and citation text. PR #90 is superseded.
 - `rag/retrieve.py` `bridge_hops` -- a second search when the first pass does
   not cover the question: the rare name or code beside the question's own name
   (in at most `BRIDGE_MAX_DF` chunks) is searched with the uncovered words and

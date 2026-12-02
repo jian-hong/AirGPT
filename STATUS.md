@@ -20,8 +20,8 @@
    `no_update_server`.
 4. **Connect.** Settings Network only. Chat grid is side+main. LTX2 mock
    outputs are gitignored so CI can run `test_apps_hub_ltx2.py`.
-5. **AIRGPT-UI-01/02 (#106, #107).** Stopped Apps hub cards show the
-   reason as text. One icon per shell action, no shared hamburger.
+5. **UI (#106-#108).** Stopped Apps cards show the reason. One icon
+   per action. Styles live in `ui/*.css`. `index.html` has no style tag.
 6. **RAG benches (#93).** Paraphrase success@5 64/64. File types 480/480.
    Real-doc 120/200 at 1 and 5, nDCG@10 0.6. primary50 hybrid 320/320,
    sira 44/320. Oracle stamp is `bd68822` (`3d48b3d` was never pushed).
@@ -32,8 +32,8 @@
    origin needs `confirmed=true`. One thread closes the browser.
 9. **RAG sources (#97).** Flags `AIRGPT_RAG_SOURCES_GITHUB` and
    `AIRGPT_RAG_CRAWL`, both default off.
-10. **Guest, phone, legal, model lane** are on this branch: S1-02, SHELL-04/05,
-    D12, D13. Merged from `fix/guest-boundary-and-phone-shell`.
+10. **Also here.** S1-02, SHELL-04/05, D12, D13, phone push
+    (`AIRGPT_PUSH` off), rerank and cite-ground (both off). #90 superseded.
 11. **Phone preview.** `/data/` Range 206/416. Open in Space is host-only.
 
 ## Next
@@ -48,10 +48,10 @@
 
 ## WIP
 
-On this branch, pending founder acceptance: D10 #71 (S1-02 #77), D09 #56
-(#78, #79), D12 #80 (#86-#89), D13 #81 (#82-#85). GitHub still lists D09
-#56 and D10 #71 OPEN. Closed: D03 #26/#69, D05 #55, D06 #37, D07 #36, D08 #38,
-D11 #72/#73. Parked: D04 #22, P11 #9/#10, D01 #6, HOST-DEMO-02 #42.
+Combined here: UI-01/02/03, READY-03, push #105, guest/legal/model,
+RAG #95/#96. GitHub may still list D09 #56 and D10 #71 OPEN. Parked:
+D04 #22, P11 #9/#10, D01 #6, HOST-DEMO-02 #42. Closed: D03 #26/#69,
+D05 #55, D06 #37, D07 #36, D08 #38, D11 #72/#73.
 
 ## Later
 

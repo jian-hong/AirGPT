@@ -2,6 +2,34 @@
 
 Append-only. Never edited, only added to. Newest first.
 
+## 2026-12-02 -- RAG-RR-01 and RAG-CITE-01: blended rerank, grounded citations (#95 #96)
+
+- PR #90 (`claude/bold-thompson-botaig`) is superseded. It is not an ancestor
+  of master. The ranking tie-break (rounded fusion, `ORDER BY` row id, dense
+  chunk id) is already on this branch. The only test that exists only on that
+  branch warns on an unknown Chinese name; later abstention refuses that name.
+  Nothing was ported. Bench floors, result JSON, and later ontology, chunking,
+  and abstention work were left as they are.
+- `AIRGPT_RERANK` stays default off. When it is on, rerank scores a fixed
+  window of 64 candidates with `0.3 * lexical_sim + 0.7 * model_sim`, then
+  normalizes. Model scores outside `[0, 1]` are rescaled first so a raw logit
+  cannot bury a lexical hit. The chunk the exact-term channel or the name
+  channel ranked first is pulled into the window and is not dropped from the
+  returned prefix. A missing model keeps RRF order. No cross-encoder was
+  downloaded. `tests/RAG/rerank_bench.py` records `model_present: false` and
+  does not claim a quality gain. That JSON is not committed under
+  `results/*_latest.json`.
+- `AIRGPT_CITE_GROUND` stays default off. When it is on, each answer sentence
+  is scored against the chunks its `[n]` markers name (at most 4). The
+  threshold starts at 0.63 and is multiplied by 0.8 while it stays above 0.3.
+  Cosine is used only when this process dotted vectors (a caller embedder, a
+  64-d hash vector, or Cortex embeddings). Otherwise the score is lexical
+  overlap, and the result says cosine was not measured. A sentence that fails
+  loses its marker and is marked unsupported. Flag off leaves the citation
+  text and the citation list unchanged. Cortex embed/similarity soft-fails and
+  does not spawn a service. `tests/RAG/cite_bench.py` makes no model call and
+  no network call.
+
 ## 2026-12-02 -- Combine guest lane with UI-03 and phone push
 
 - Legal clickwrap rules live in `ui/legal.css`, linked after `ui/base.css` and before `ui/phone.css`. `index.html` still has no `<style` tag. The phone grid rules in `ui/base.css` stay the SHELL-04 block.

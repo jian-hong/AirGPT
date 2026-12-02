@@ -1115,8 +1115,21 @@ def _search(
     # database tie order did not guarantee that.
     chunk_hits.sort(key=lambda x: -round(float(x.get("score") or 0), 9))
 
-    # Cross-encoder rerank after RRF (feature-flagged; soft-falls to RRF order)
-    chunk_hits = rerank_hits(query, chunk_hits, top_n=min(len(chunk_hits), 40 if base == "max" else 30))
+    # Cross-encoder rerank after RRF. AIRGPT_RERANK is off by default: the list
+    # comes back in this order, top_n ignored. On, a 64-wide window is blended
+    # and the exact-term / name channel's first chunk is not dropped. A missing
+    # model keeps this RRF order (truncated to top_n, as before).
+    protect: list[str] = []
+    if exact:
+        protect.append(str(exact[0].doc_id))
+    if named:
+        protect.append(str(named[0].doc_id))
+    chunk_hits = rerank_hits(
+        query,
+        chunk_hits,
+        top_n=min(len(chunk_hits), 40 if base == "max" else 30),
+        protect_doc_ids=protect,
+    )
 
     expanded = expand_parents(chunk_hits, max_parents=top_k)
     clean_cites = []
