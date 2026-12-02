@@ -20,6 +20,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 os.environ.setdefault("AIRGPT_NO_BROWSER", "1")
 
+from tests.ui.pw_sync import playwright_sync_api_available  # noqa: E402
 from tests.ui.stub_apps import stopped_openforge_status  # noqa: E402
 
 PAGE = (ROOT / "index.html").read_text(encoding="utf-8")
@@ -59,8 +60,11 @@ def apps_hub_url(tmp_path, monkeypatch):
     srv.server_close()
 
 
+@pytest.mark.skipif(
+    not playwright_sync_api_available(),
+    reason="playwright.sync_api not installed (tests/playwright is not the SDK)",
+)
 def test_stopped_app_explains_itself(apps_hub_url):
-    pytest.importorskip("playwright")
     from playwright.sync_api import expect, sync_playwright
 
     with sync_playwright() as p:
