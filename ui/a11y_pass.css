@@ -1,1 +1,31 @@
 /* Contrast, touch, and overlapping controls. Lane owns this file. */
+
+/* Borders that draw a control were about 1.4:1. One token moves them toward 3:1
+   on the dark paper, the warm dark paper, and the light paper. */
+:root{--line:rgba(255,255,255,.38)}
+body.theme-classyblack{--line:rgba(232,224,212,.5)}
+body.theme-light{--line:rgba(0,0,0,.45)}
+
+/* The composer edge is a hard-coded faint white, not the token. */
+.composer-chrome,
+.project-dd-btn,
+.side-collapse-btn{border-color:var(--line)}
+
+/* The floating "N running" pill duplicates a Background tasks control that is
+   already on screen. The element stays in the page. */
+@media(min-width:761px){
+  body:has(#bgTasksTopBtn) #bgTasksBtn{display:none!important}
+}
+@media(max-width:760px){
+  /* On a phone the top-bar control is hidden. The chat-menu control is on screen
+     only while that menu is open. */
+  body:has(#chatTitleBar.more-open) #bgTasksBtn{display:none!important}
+}
+
+/* The reply rail belongs to a chat. The desktop Hub page is not a chat. */
+body:has(#chat .hub-page) #msgJumpBar{display:none!important}
+
+.rag-effort{width:100%;border-collapse:collapse;font-size:13px;margin:8px 0}
+.rag-effort th,.rag-effort td{text-align:left;padding:6px 8px;border:1px solid var(--line);color:var(--text)}
+.rag-effort th{font-weight:600}
+.rag-insights-link{overflow-wrap:anywhere}

@@ -24,8 +24,7 @@ body.claude-home .topbar{border-bottom-color:transparent;background:transparent}
   grid-template-areas:"left lsplit chat rsplit tools";
   height:100%;min-height:0;background:#0a0a0a;color:var(--text)
 }
-/* The panel is always dark; the light theme must not hand it dark ink. */
-body.theme-light .openide-shell{--text:#f2f2f2;--muted:#9a9a9a;--bg:#141414;--line:rgba(255,255,255,.12);--ok:#3dd68c}
+/* Light-theme text and surfaces are at the end of this file. */
 .openide-shell.openide-view-editor{
   --oide-left:260px;--oide-right:38%;
   grid-template-areas:"left lsplit work rsplit chat";
@@ -350,3 +349,154 @@ body:not(.openide-mode) #openideIdeBtn{display:none!important}
   .openide-session-hdr{row-gap:18px;padding-top:12px}
   .openide-session-hdr .openide-chip{min-height:36px;display:inline-flex;align-items:center}
 }
+
+/* Light theme follows body.theme-light: paper surfaces and near-black ink, the same
+   tokens as the rest of the app. Hard-coded white-on-black in the rules above would
+   otherwise leave this page dark, or paint dark ink on a dark panel. */
+body.theme-light .openide-shell{
+  --text:#141414;--muted:#555555;--bg:#f5f4ef;--surface:#ffffff;--surface2:#f0eee8;
+  --line:rgba(0,0,0,.45);--ok:#167a4c;
+  background:var(--bg);color:var(--text);
+}
+body.theme-light.openide-mode .topbar{
+  background:var(--surface);color:var(--text);border-bottom-color:var(--line);
+}
+body.theme-light.openide-mode .main{background:var(--bg);color:var(--text)}
+body.theme-light .openide-left,
+body.theme-light .openide-center,
+body.theme-light .openide-workspace,
+body.theme-light .openide-filepane-ide,
+body.theme-light .openide-tree,
+body.theme-light #openideGit,
+body.theme-light .openide-preview,
+body.theme-light .openide-changes,
+body.theme-light .openide-editor-pane,
+body.theme-light .openide-term-pane,
+body.theme-light .openide-editor,
+body.theme-light .openide-repos{
+  background:#fff;color:#141414;border-color:rgba(0,0,0,.22);
+}
+body.theme-light .openide-session-hdr,
+body.theme-light .openide-statusbar,
+body.theme-light .openide-runs-hdr,
+body.theme-light .openide-work-tabs,
+body.theme-light .openide-filetabs,
+body.theme-light .openide-on-ws,
+body.theme-light .openide-term-wrap,
+body.theme-light .openide-composer,
+body.theme-light .openide-git-toolbar{
+  background:#f0eee8;color:#141414;border-color:rgba(0,0,0,.22);
+}
+body.theme-light .openide-session-hdr h2,
+body.theme-light .openide-run-item,
+body.theme-light .openide-run-item:hover,
+body.theme-light .openide-run-item.on,
+body.theme-light .openide-view-toggle button,
+body.theme-light .openide-view-toggle button.on,
+body.theme-light .openide-work-tabs button,
+body.theme-light .openide-work-tabs button.on,
+body.theme-light .openide-filetabs button,
+body.theme-light .openide-filetabs button.on,
+body.theme-light .openide-msg,
+body.theme-light .openide-msg.user,
+body.theme-light .openide-help,
+body.theme-light .openide-empty-hint,
+body.theme-light .openide-empty-hint h3,
+body.theme-light .openide-thought summary,
+body.theme-light .openide-thought[open] summary,
+body.theme-light .openide-thought pre,
+body.theme-light .oide-glass-btn,
+body.theme-light .oide-glass-menu,
+body.theme-light .oide-glass-menu button,
+body.theme-light .oide-glass-menu .og-item,
+body.theme-light .oide-name,
+body.theme-light .openide-on-ws,
+body.theme-light .openide-on-ws strong,
+body.theme-light .oide-new-cortex,
+body.theme-light .oide-new-agent,
+body.theme-light .openide-repo-hd,
+body.theme-light .openide-repo-hd:hover,
+body.theme-light .openide-repo-hd.on,
+body.theme-light .openide-open-tab,
+body.theme-light .openide-open-tab:hover,
+body.theme-light .openide-open-tab.on,
+body.theme-light .openide-tree .fe,
+body.theme-light .openide-tree .fe:hover,
+body.theme-light .openide-tree .fe.on,
+body.theme-light .openide-app-chip,
+body.theme-light .openide-editor pre,
+body.theme-light #openideTerm,
+body.theme-light .openide-approval,
+body.theme-light .openide-approval pre,
+body.theme-light .openide-browse-link,
+body.theme-light .openide-rail-sec,
+body.theme-light .oide-skip,
+body.theme-light .openide-hdr-actions .btn,
+body.theme-light .openide-hdr-actions select,
+body.theme-light .openide-filetabs #openideRoot{
+  color:#141414;
+}
+body.theme-light .openide-runs-hdr,
+body.theme-light .openide-statusbar,
+body.theme-light .openide-statusbar .st-muted,
+body.theme-light .openide-empty-hint .oide-empty-sub,
+body.theme-light .openide-tool-line,
+body.theme-light .openide-run-item .or-meta,
+body.theme-light .oide-step,
+body.theme-light .oide-glass-menu .og-sec,
+body.theme-light .oide-glass-menu .og-hint,
+body.theme-light .oide-glass-menu .og-empty{
+  color:#555555;
+}
+body.theme-light .openide-tool-line strong{color:#141414}
+body.theme-light .openide-run-item:hover,
+body.theme-light .openide-run-item.on,
+body.theme-light .openide-tree .fe:hover,
+body.theme-light .openide-tree .fe.on,
+body.theme-light .openide-work-tabs button.on,
+body.theme-light .openide-filetabs button.on,
+body.theme-light .openide-view-toggle button.on,
+body.theme-light .oide-glass-menu button:hover,
+body.theme-light .oide-glass-menu button.on,
+body.theme-light .oide-glass-btn:hover,
+body.theme-light .openide-repo-hd:hover,
+body.theme-light .openide-open-tab:hover,
+body.theme-light .openide-app-chip:hover,
+body.theme-light .openide-app-chip.on{
+  background:rgba(0,0,0,.06);color:#141414;
+}
+body.theme-light .openide-view-toggle,
+body.theme-light .openide-composer-inner,
+body.theme-light .oide-glass-menu,
+body.theme-light .openide-msg.user,
+body.theme-light .openide-help,
+body.theme-light .openide-thought,
+body.theme-light .openide-approval,
+body.theme-light #openidePreviewUrl,
+body.theme-light #openideCmd,
+body.theme-light .oide-glass-menu .og-search,
+body.theme-light .oide-glass-btn,
+body.theme-light .oide-think-btn,
+body.theme-light .openide-rail-toggle,
+body.theme-light .openide-empty-ctas button,
+body.theme-light .openide-app-chip{
+  background:#fff;color:#141414;border-color:rgba(0,0,0,.45);
+}
+body.theme-light #openidePrompt,
+body.theme-light .oide-prompt-inline{color:#141414;background:transparent}
+body.theme-light .openide-editor,
+body.theme-light .openide-editor pre{background:#f7f6f2;color:#141414}
+body.theme-light #openideTerm{color:#333333;background:transparent}
+body.theme-light .openide-chip{color:#146b45;background:rgba(22,122,76,.1);border-color:rgba(22,122,76,.45)}
+body.theme-light .openide-chip.assist{color:#1d4e89;background:rgba(29,78,137,.08);border-color:rgba(29,78,137,.45)}
+body.theme-light .openide-chip.idle{color:#555555;background:#f0eee8;border-color:rgba(0,0,0,.28)}
+body.theme-light .openide-empty-ctas button.primary,
+body.theme-light #openideRunBtn,
+body.theme-light .oide-agent-bar-bot > .btn.primary,
+body.theme-light .openide-pr-btn,
+body.theme-light .openide-pr-btn.show{
+  background:#141414;color:#f5f4ef;border-color:#141414;
+}
+body.theme-light .openide-help code{background:rgba(0,0,0,.06);color:#141414}
+body.theme-light .oide-think-btn.on{color:#1d4e89;border-color:rgba(29,78,137,.45);background:rgba(29,78,137,.08)}
+body.theme-light .openide-statusbar .st-live{color:#167a4c}
