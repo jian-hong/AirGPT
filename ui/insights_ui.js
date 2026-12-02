@@ -119,14 +119,20 @@
 
   function boot() {
     var root = document.getElementById('chat') || document.body;
-    var run = function () {
+    var pending = false;
+    function tick() {
+      pending = false;
       var layout = document.querySelector('.rag-build-layout');
       if (layout) mount(layout);
-    };
-    run();
-    if (window.MutationObserver) {
-      new MutationObserver(run).observe(root, {childList: true, subtree: true});
     }
+    tick();
+    if (!window.MutationObserver) return;
+    var schedule = window.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); };
+    new MutationObserver(function () {
+      if (pending) return;
+      pending = true;
+      schedule(tick);
+    }).observe(root, {childList: true, subtree: true});
   }
 
   if (window.AirUI && AirUI.addBoot) AirUI.addBoot(boot);

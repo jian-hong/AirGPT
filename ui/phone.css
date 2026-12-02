@@ -82,7 +82,7 @@
      keeps a strip under its own content so the button does not sit on the composer
      (the composer is the pane above that strip). */
   body.openide-mode #bugReportBtn{
-    display:grid!important;top:auto!important;bottom:8px!important;left:auto!important;right:12px!important;
+    display:grid;top:auto!important;bottom:8px!important;left:auto!important;right:12px!important;
   }
   /* Agents: the tools pane is the bottom row, so the button sits in that pane, not on the composer. */
   body.openide-mode .openide-shell.openide-view-agents .openide-workspace{padding-bottom:56px;box-sizing:border-box}
