@@ -3683,7 +3683,7 @@ def _chats_for_project(project_key: str) -> set[int]:
         return set()
     try:
         projects = db.list_projects(500)
-        sessions = db.list_sessions(1_000_000)
+        sessions = db.session_scope_rows()
     except Exception:
         return set()
     matched = []
