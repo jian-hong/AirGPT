@@ -1221,17 +1221,20 @@ def _is_everyday(ch: str) -> bool:
     )
 
 
-def _east_asian_codec(data: bytes, whole: bool = True):
-    """(codec, "") for legacy CJK text or UTF-16 CJK with no mark; ("", "unsure") when the
-    bytes are valid text in some legacy CJK codec but none is clearly the right one;
-    ("", "") when it is not CJK text at all. A slice may be cut inside a character."""
+# A pure Hangul run of at least this many syllables is Korean UTF-16 with no
+# byte-order mark. Shorter runs stay refused: random buffers of those lengths
+# still land inside the Hangul block often enough to be a false accept.
+_HANGUL_RUN_MIN = 8
+
+
+def _pure_hangul_run(text: str) -> bool:
+    kept = [c for c in text if c.isalnum()]
+    return len(kept) >= _HANGUL_RUN_MIN and all("\uac00" <= c <= "\ud7a3" for c in kept)
+
+
+def _score_east_asian(data: bytes, whole: bool) -> tuple[str, float, bool]:
+    """(codec, hit, unsure) for one window. Hit is 0 when no codec wins."""
     best, best_hit, unsure = "", 0.0, False
-    if whole and len(data) > 262144:
-        # Score on a small sample: decoding a whole 4 MB file once per codec is seconds and
-        # hundreds of MB. The chosen codec decodes the full file once, later.
-        # Start at the first non-ASCII byte: a long ASCII head says nothing about the codec.
-        first = len(data) - len(data.lstrip(bytes(range(128))))
-        data, whole = data[first : first + 262144], False
     for codec in _EA_CODECS:
         wide = codec.startswith("utf-16")
         if not wide and b"\x00" in data:
@@ -1255,6 +1258,13 @@ def _east_asian_codec(data: bytes, whole: bool = True):
         far = [c for c in text if ord(c) > 127]
         if len(far) < 3 or not _mostly_printable(text):
             continue
+        # Everyday-syllable list misses a short Korean phrase that is still
+        # entirely Hangul. Accept that on UTF-16 only, and only at a length
+        # where random buffers of the same size do not pass the same check.
+        if wide and not best and _pure_hangul_run(text):
+            # Do not override a legacy codec that already won this window.
+            best, best_hit = codec, 1.0
+            continue
         hit = sum(1 for c in far if _is_everyday(c)) / len(far)
         if wide and (hit < 0.5 or len(far) < 0.5 * len(text)):
             continue
@@ -1262,6 +1272,31 @@ def _east_asian_codec(data: bytes, whole: bool = True):
             best, best_hit = codec, hit
         elif not wide:
             unsure = True
+    return best, best_hit, unsure
+
+
+def _east_asian_codec(data: bytes, whole: bool = True):
+    """(codec, "") for legacy CJK text or UTF-16 CJK with no mark; ("", "unsure") when the
+    bytes are valid text in some legacy CJK codec but none is clearly the right one;
+    ("", "") when it is not CJK text at all. A slice may be cut inside a character."""
+    if whole and len(data) > 262144:
+        # Score two capped windows, not the whole file once per codec. The start
+        # window begins at the first non-ASCII byte. The end window is there so
+        # an odd first window does not hide a clear encoding later in the file.
+        first = len(data) - len(data.lstrip(bytes(range(128))))
+        slices = [(data[first : first + 262144], False)]
+        end_at = (len(data) - 262144) & ~1
+        if end_at > first:
+            slices.append((data[end_at : end_at + 262144], False))
+    else:
+        slices = [(data, whole)]
+    best, best_hit, unsure = "", 0.0, False
+    for sl, sl_whole in slices:
+        codec, hit, sl_unsure = _score_east_asian(sl, sl_whole)
+        if sl_unsure:
+            unsure = True
+        if codec and hit > best_hit:
+            best, best_hit = codec, hit
     if best:
         return best, ""
     return "", ("unsure" if unsure else "")
@@ -1320,12 +1355,27 @@ def _wide_encoding(data: bytes) -> str:
     return "utf-16-be" if even > odd else "utf-16-le"
 
 
+# Up to this size the sniff reads the whole file. Through 4 MB it reads a start
+# window and an end window only (512 KB total, not the file). Above 4 MB it keeps
+# the smaller head, middle and tail samples.
+_SNIFF_WINDOW = 256 * 1024
+_SNIFF_WHOLE_MAX = 4 * 1024 * 1024
+
+
 def _sample_bytes(path: Path, size: int) -> list[bytes]:
-    """The whole file when it is small, else the head, middle and tail (aligned to 2 bytes)."""
+    """Byte windows for the text sniff. Never the whole multi-megabyte file."""
+    window = _SNIFF_WINDOW
     chunk = 64 * 1024
     with open(path, "rb") as fh:
-        if size <= 4 * 1024 * 1024:
+        if size <= window:
             return [fh.read()]
+        if size <= _SNIFF_WHOLE_MAX:
+            head = fh.read(window)
+            end_at = (size - window) & ~1
+            if end_at <= 0:
+                return [head]
+            fh.seek(end_at)
+            return [head, fh.read(window)]
         out = []
         for off in (0, (size // 2) & ~1, (size - chunk) & ~1):
             fh.seek(off)
@@ -1403,10 +1453,12 @@ def _chunk_is_text(data: bytes, whole: bool, hint: str = "") -> bool:
 def looks_binary(path: Path) -> bool:
     """A file that would be read as text but is a program or data blob.
 
-    Judged by decoding, not by one 8 KB peek: the whole file when it is under a few MB,
-    otherwise its head, middle and tail. A byte-order mark no longer waves a file through
-    (its contents must decode as printable text), and UTF-16 text without a mark, which
-    is full of zero bytes, is read as the text it is.
+    Judged by decoding, not by one 8 KB peek. Up to 256 KB the whole file is read.
+    From there through 4 MB only a 256 KB start and a 256 KB end are read, and the
+    end window decides, so an odd first window does not by itself mark the file
+    binary. Above 4 MB, the head, middle and tail. A byte-order mark no longer
+    waves a file through (its contents must decode as printable text), and UTF-16
+    text without a mark, which is full of zero bytes, is read as the text it is.
     """
     from rag import media as media_mod
 
@@ -1420,8 +1472,12 @@ def looks_binary(path: Path) -> bool:
         parts = _sample_bytes(path, size)
     except OSError:
         return False
-    whole = len(parts) == 1
+    if not parts:
+        return False
     hint = {b"\xff\xfe": "utf-16-le", b"\xfe\xff": "utf-16-be"}.get(parts[0][:2], "")
+    if _SNIFF_WINDOW < size <= _SNIFF_WHOLE_MAX and len(parts) >= 2:
+        return not _chunk_is_text(parts[-1], False, hint)
+    whole = len(parts) == 1
     return not all(_chunk_is_text(p, whole, hint) for p in parts)
 
 
@@ -1436,9 +1492,12 @@ def unreadable_reason(path: Path) -> str:
     try:
         size = path.stat().st_size
         if 64 <= size <= 4 * 1024 * 1024:
-            data = path.read_bytes()
-            if _east_asian_codec(data)[1] == "unsure" and len(data.translate(None, _CONTROL)) == len(data):
-                return ENCODING_REASON
+            for data in _sample_bytes(path, size):
+                if (
+                    _east_asian_codec(data)[1] == "unsure"
+                    and len(data.translate(None, _CONTROL)) == len(data)
+                ):
+                    return ENCODING_REASON
     except OSError:
         pass
     return BINARY_REASON

@@ -756,6 +756,163 @@ def _bridge_candidates(row, anchor: str, asked: set[str], limit: int = 2) -> lis
     return list(seen.items())[:limit]
 
 
+# A value-name in Chinese, Japanese or Thai. Latin, Cyrillic and Hangul stay on the
+# capitalised-name rule in bridge_hops. A lowercase Latin name must not reach here.
+# Non-greedy so "是青岛的客户" stops at 青岛. 的 is a han character, and a
+# greedy run would swallow it into the name.
+_ZH_VALUE_RE = re.compile(r"是([\u4e00-\u9fff]{2,6}?)(?=的|，|。|？|\?|$)")
+_JA_VALUE_RE = re.compile(
+    r"(?:は|が)([\u30a0-\u30ff]{2,16}|[\u4e00-\u9fff]{2,6})(?=の|は|が|で|を|に|と|も|か|。|、|$)"
+)
+_TH_VALUE_RE = re.compile(r"คือ\s*([\u0e00-\u0e7f]{3,40})")
+_BRIDGE_NAME_RES = (
+    re.compile(r"[\u4e00-\u9fff]{2,6}(?=客户)"),
+    re.compile(r"[\u30a0-\u30ff]{2,16}(?=の)"),
+    re.compile(r"[\u4e00-\u9fff]{2,6}(?=のお客様)"),
+    re.compile(r"(?:^|\s)([\u0e00-\u0e7f]{3,24})(?=\s|$)"),
+)
+
+
+def _span_is_fluff(term: str) -> bool:
+    if not term or term in QUESTION_FLUFF:
+        return True
+    toks = sira.tokenize(term)
+    return bool(toks) and all(t in QUESTION_FLUFF for t in toks)
+
+
+def _unseg_value_anchors(query: str) -> list[str]:
+    """Chinese, Japanese or Thai names that identify something else (是 / は / คือ).
+
+    Ordinary questions ("是什么", "は何ですか", "คืออะไร") produce none, so a plain
+    lookup does not grow a hop. Latin text is ignored.
+    """
+    q = query or ""
+    if not _UNSEG_RE.search(q):
+        return []
+    found: list[str] = []
+    for rx in (_ZH_VALUE_RE, _JA_VALUE_RE, _TH_VALUE_RE):
+        for m in rx.finditer(q):
+            term = (m.group(1) or "").strip()
+            if len(term) < 2 or not _is_unseg(term[0]) or _span_is_fluff(term):
+                continue
+            found.append(term)
+    return list(dict.fromkeys(found))[:4]
+
+
+def _surface_bridge_names(text: str) -> list[str]:
+    found: list[str] = []
+    for rx in _BRIDGE_NAME_RES:
+        for m in rx.finditer(text or ""):
+            term = (m.group(1) if m.lastindex else m.group(0)).strip()
+            if len(term) >= 2 and _is_unseg(term[0]) and not _span_is_fluff(term):
+                found.append(term)
+    return list(dict.fromkeys(found))
+
+
+def _script_rows_with_term(conn, _space_id: int, post: dict, term: str, limit: int,
+                           scope: set[int] | None) -> list:
+    pieces = [t for t in dict.fromkeys(_script_tokens(term)) if t in post]
+    if not pieces:
+        return []
+    ids = set(post[pieces[0]])
+    for t in pieces[1:]:
+        ids &= post.get(t, set())
+        if not ids:
+            return []
+    if len(ids) > max(limit * 4, 40):
+        ids = set(list(ids)[:80])
+    rows = _chunk_rows(conn, list(ids))
+    out = []
+    for r in rows.values():
+        if term not in (r["text"] or ""):
+            continue
+        if scope and int(r["source_id"] or 0) not in scope:
+            continue
+        out.append(r)
+        if len(out) > limit:
+            return []
+    return out
+
+
+def _uncovered_script(query: str, sentence: str) -> list[str]:
+    have = set(_script_tokens(sentence))
+    return [t for t in _script_query_tokens(query) if t not in have]
+
+
+def _sentence_with(text: str, term: str) -> str:
+    for seg in _SENT_SPLIT.split(text or "") or [text or ""]:
+        if term in seg:
+            return seg
+    return text or ""
+
+
+def _unseg_bridge_hops(space_id: int, query: str, fused_texts: list[str], *, max_hops: int,
+                       started: float, top_k: int = 30, scope: set[int] | None = None
+                       ) -> tuple[list[RankedHit], list[str]]:
+    """One hop from a Chinese, Japanese or Thai value-name. Latin queries never call this."""
+    import time
+
+    if max_hops <= 0 or not _UNSEG_RE.search(query or ""):
+        return [], []
+    anchors = _unseg_value_anchors(query)
+    if not anchors:
+        return [], []
+    if time.monotonic() - started > BRIDGE_BUDGET_S:
+        return [], []
+    store.init()
+    notes: list[str] = []
+    hits: dict[str, RankedHit] = {}
+    with store._conn() as conn:
+        post, _n = _script_index(conn, space_id)
+        if not post:
+            return [], []
+        for a in anchors:
+            if len(notes) >= max_hops or time.monotonic() - started > BRIDGE_BUDGET_S:
+                break
+            rows = _script_rows_with_term(conn, space_id, post, a, EXACT_MAX_DF, scope)
+            if not rows:
+                continue
+            own = {int(r["id"]) for r in rows}
+            for r in rows:
+                sent = _sentence_with(str(r["text"] or ""), a)
+                uncovered = _uncovered_script(query, sent)
+                if not uncovered:
+                    continue
+                have_top = set()
+                for t in fused_texts[:5]:
+                    have_top |= set(_script_tokens(t))
+                # Already answered in the first pass: every still-open piece is there.
+                if uncovered and all(t in have_top for t in uncovered):
+                    continue
+                for b in _surface_bridge_names(sent):
+                    if b == a or b in (query or "") or _span_is_fluff(b):
+                        continue
+                    found = _script_rows_with_term(conn, space_id, post, b, BRIDGE_MAX_DF, scope)
+                    pool = []
+                    for f in found:
+                        if int(f["id"]) in own:
+                            continue
+                        ftoks = set(_script_tokens(f["text"] or ""))
+                        if any(t in ftoks for t in uncovered):
+                            pool.append(f)
+                    if not pool:
+                        continue
+                    for f in pool[:top_k]:
+                        h = RankedHit(
+                            doc_id=str(f["id"]),
+                            score=1.0,
+                            payload=_chunk_payload(f, "bridge"),
+                        )
+                        hits.setdefault(h.doc_id, h)
+                    fname = Path_name(str(r["path"] or ""))
+                    where = f" in {fname}" if fname else ""
+                    notes.append(f"searched again for {b}, named next to {a}{where}")
+                    break
+                if notes:
+                    break
+    return list(hits.values()), notes
+
+
 def bridge_hops(space_id: int, query: str, fused_texts: list[str], *, max_hops: int,
                 started: float, top_k: int = 30, scope: set[int] | None = None) -> tuple[list[RankedHit], list[str]]:
     """-> (hits found by the extra look(s), what was done, in plain words)."""
@@ -764,8 +921,14 @@ def bridge_hops(space_id: int, query: str, fused_texts: list[str], *, max_hops: 
     if max_hops <= 0:
         return [], []
     asked = _hop_words(query)
+    # No Latin content words. A Chinese, Japanese or Thai value-name may still
+    # start one hop. A lowercase Latin name has content words, so it stays on
+    # the capitalised-name rule below and does not start a hop.
     if not asked:
-        return [], []
+        return _unseg_bridge_hops(
+            space_id, query, fused_texts, max_hops=max_hops, started=started,
+            top_k=top_k, scope=scope,
+        )
     # Enough already: one passage of the first pass holds every word of the question.
     if any(asked <= _chunk_words(t) for t in fused_texts[:3]):
         return [], []
@@ -895,11 +1058,30 @@ def search(
     source_ids narrows the answer to specific files — "ask this question of the lab
     report only" — instead of letting the whole space vote.
     """
+    refusal = _multilingual_block()
+    if refusal:
+        return {
+            "ok": False,
+            "error": refusal,
+            "refusal": refusal,
+            "space_id": space_id,
+            "query": query,
+        }
     # All channels below share one connection instead of opening ~50 of their own.
     with store.session():
         return _search(
             space_id, query, depth=depth, top_k=top_k, debug=debug, source_ids=source_ids
         )
+
+
+def _multilingual_block() -> str:
+    """Named refusal when the F25d-R flag is on and no local model is installed."""
+    try:
+        from rag import embed
+
+        return embed.multilingual_refusal() or ""
+    except Exception:
+        return ""
 
 
 def _search(
@@ -914,6 +1096,15 @@ def _search(
     import time
 
     started = time.monotonic()
+    refusal = _multilingual_block()
+    if refusal:
+        return {
+            "ok": False,
+            "error": refusal,
+            "refusal": refusal,
+            "space_id": space_id,
+            "query": query,
+        }
     space = store.get_space(space_id)
     if not space:
         return {"ok": False, "error": "space not found"}

@@ -19,6 +19,12 @@ from pathlib import Path
 
 DEFAULT_DIM = 64
 BGE_MODEL_ID = "BAAI/bge-small-en-v1.5"
+# F25d-R. Opt-in multilingual embedder. The English model above stays the default.
+# No env name for this hook existed in the tree, so the flag is this one.
+# Section 3 of tests/RAG/multilingual_gate.py stays red until a model is installed
+# and that gate is actually re-measured. Do not quiet it.
+MULTILINGUAL_MODEL_ID = "BAAI/bge-m3"
+MULTILINGUAL_EMBEDDER_REFUSAL = "multilingual_embedder_unavailable"
 
 
 def _hash_embed(text: str, dim: int = DEFAULT_DIM) -> list[float]:
@@ -146,13 +152,89 @@ def _try_model():
     return None
 
 
+def _on(raw: str) -> bool:
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+@lru_cache(maxsize=1)
+def _multilingual_flag() -> bool:
+    """AIRGPT_MULTILINGUAL_EMBEDDER=1. Default off. Cached so ingest does not re-read env.local."""
+    raw = (os.environ.get("AIRGPT_MULTILINGUAL_EMBEDDER") or "").strip()
+    if not raw:
+        raw = _env_local_value("AIRGPT_MULTILINGUAL_EMBEDDER")
+    return _on(raw)
+
+
+def multilingual_requested() -> bool:
+    return _multilingual_flag()
+
+
+def _multilingual_cached() -> bool:
+    """True when the multilingual weights are already on disk. Never downloads."""
+    try:
+        from huggingface_hub import try_to_load_from_cache
+
+        p = try_to_load_from_cache(MULTILINGUAL_MODEL_ID, "config.json")
+        return bool(p) and str(p) not in ("None", "") and Path(str(p)).is_file()
+    except Exception:
+        hub = Path.home() / ".cache" / "huggingface" / "hub" / (
+            "models--" + MULTILINGUAL_MODEL_ID.replace("/", "--")
+        )
+        return hub.is_dir() and any(hub.rglob("config.json"))
+
+
+@lru_cache(maxsize=1)
+def _load_multilingual_model():
+    """Local F25d-R embedder, or None. local_files_only: never downloads weights."""
+    if not _st_installed() or not _multilingual_cached():
+        return None
+    try:
+        from sentence_transformers import SentenceTransformer
+
+        model = SentenceTransformer(MULTILINGUAL_MODEL_ID, local_files_only=True)
+
+        def _fn(text: str) -> list[float]:
+            v = model.encode([text or ""], normalize_embeddings=True)[0]
+            return [float(x) for x in v]
+
+        return _fn
+    except Exception:
+        return None
+
+
+def multilingual_refusal() -> str:
+    """Empty when the flag is off or a local model is ready.
+
+    When the flag is on and no multilingual model is installed, the named refusal
+    the caller of retrieval can see. Hash retrieval is not a silent substitute.
+    """
+    if not _multilingual_flag():
+        return ""
+    if _load_multilingual_model() is None:
+        return MULTILINGUAL_EMBEDDER_REFUSAL
+    return ""
+
+
 def reset_embedder_cache() -> None:
     """Clear lazy model cache (tests / after env changes)."""
     _try_model.cache_clear()
+    _multilingual_flag.cache_clear()
+    clear = getattr(_load_multilingual_model, "cache_clear", None)
+    if clear is not None:
+        clear()
     _dim_cache.clear()
 
 
 def embed_text(text: str, *, dim: int = DEFAULT_DIM) -> list[float]:
+    if _multilingual_flag():
+        fn = _load_multilingual_model()
+        if fn is not None:
+            try:
+                v = fn(text)
+                if v:
+                    return list(v)
+            except Exception:
+                pass
     fn = _try_model()
     if fn is not None:
         try:
@@ -169,6 +251,8 @@ def embed_texts(texts: list[str], *, dim: int = DEFAULT_DIM) -> list[list[float]
 
 
 def backend_name() -> str:
+    if _multilingual_flag() and _load_multilingual_model() is not None:
+        return "model"
     return "model" if _try_model() is not None else "hash"
 
 

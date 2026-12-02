@@ -254,3 +254,126 @@ def self_score(space_id: int, *, n: int = 12, k: int = 5, depths=("basic", "high
     bench["headline"] = {"best_mode": best[0], "best_recall_at_k": best[1]}
     bench["sample_cases"] = golden[:5]
     return bench
+
+
+def _bare_token(tok: str) -> str:
+    return (tok or "").strip(".,;:!?\"'()[]")
+
+
+def _question_is_chunk_words(query: str, chunk_text: str) -> bool:
+    """True when every content word of the question already sits in the chunk.
+
+    Questions built from the chunk's own words score the same under every
+    setting, so a tuner that picks among them is guessing. A trailing period
+    is not a different word: the tokenizer keeps it on the token.
+    """
+    toks = []
+    for t in sira.tokenize(query or ""):
+        t = _bare_token(t)
+        if len(t) >= 4 and t not in _STOP:
+            toks.append(t)
+    if not toks:
+        return True
+    have = {_bare_token(t) for t in sira.tokenize(chunk_text or "")}
+    return all(t in have for t in toks)
+
+
+def _chunk_text_for(space_id: int, expect_path: str) -> str:
+    if not expect_path:
+        return ""
+    store.init()
+    with store._conn() as conn:
+        rows = conn.execute(
+            "SELECT text FROM chunks WHERE space_id=? AND kind='child' AND path LIKE ?",
+            (int(space_id), f"%{expect_path}"),
+        ).fetchall()
+    return "\n".join(str(r["text"] or "") for r in rows)
+
+
+def _tune_score(space_id: int, questions: list[dict], *, depth: str, weight: float | None, k: int) -> dict:
+    from rag import retrieve
+
+    orig = retrieve.dense_weight
+    if weight is not None:
+        frozen = float(weight)
+        retrieve.dense_weight = lambda: frozen
+    hits = 0
+    rr = 0.0
+    try:
+        for q in questions:
+            res = retrieve.search(space_id, str(q.get("query") or ""), depth=depth, top_k=k)
+            rank = 0
+            expect = str(q.get("expect_path") or "")
+            for i, h in enumerate((res.get("hits") or [])[:k], start=1):
+                if expect and expect in str(h.get("path") or ""):
+                    rank = i
+                    break
+            if rank:
+                hits += 1
+                rr += 1.0 / rank
+    finally:
+        retrieve.dense_weight = orig
+    n = max(1, len(questions))
+    return {"hits": hits, "mrr": round(rr / n, 3), "n": len(questions)}
+
+
+def _pick_best(scores: dict, prefer):
+    def key(item):
+        name, sc = item
+        return (sc["hits"], sc["mrr"], 1 if name == prefer else 0)
+
+    return max(scores.items(), key=key)[0]
+
+
+def tune_retrieval(space_id: int, questions: list[dict] | None, *, knob: str = "depth", k: int = 5) -> dict:
+    """Pick a fusion weight or a depth from reworded questions.
+
+    The caller passes the questions. When every question is the space's own
+    chunk text, no winner is picked: those settings cannot be told apart.
+    The chosen weight is returned to the caller. It is not written back into
+    retrieve.py.
+    """
+    knob = str(knob or "depth").lower()
+    if knob not in ("depth", "fusion_weight"):
+        knob = "depth"
+    rows = [q for q in (questions or []) if str((q or {}).get("query") or "").strip()]
+    if not rows:
+        return {"ok": False, "picked": None, "knob": knob, "reason": "settings cannot be told apart"}
+    reworded: list[dict] = []
+    for q in rows:
+        chunk = str(q.get("chunk_text") or "")
+        if not chunk:
+            chunk = _chunk_text_for(space_id, str(q.get("expect_path") or ""))
+        if _question_is_chunk_words(str(q.get("query") or ""), chunk):
+            continue
+        reworded.append(q)
+    if not reworded:
+        return {"ok": False, "picked": None, "knob": knob, "reason": "settings cannot be told apart"}
+    if len(reworded) >= 4:
+        cut = len(reworded) // 2
+        train, held = reworded[:cut], reworded[cut:]
+    else:
+        train, held = reworded, []
+    if knob == "depth":
+        candidates = ("basic", "high", "max")
+        scores = {c: _tune_score(space_id, train, depth=c, weight=None, k=k) for c in candidates}
+        picked = _pick_best(scores, "high")
+    else:
+        candidates = (0.25, 0.6, 1.0)
+        scores = {c: _tune_score(space_id, train, depth="basic", weight=c, k=k) for c in candidates}
+        picked = _pick_best(scores, 0.6)
+    held_score = None
+    if held:
+        if knob == "depth":
+            held_score = _tune_score(space_id, held, depth=str(picked), weight=None, k=k)
+        else:
+            held_score = _tune_score(space_id, held, depth="basic", weight=float(picked), k=k)
+    return {
+        "ok": True,
+        "picked": picked,
+        "knob": knob,
+        "scores": {str(c): scores[c] for c in candidates},
+        "held_out": held_score,
+        "n_train": len(train),
+        "n_held_out": len(held),
+    }
