@@ -3343,7 +3343,7 @@ body.theme-light #hubMiniCard .btn{padding:3px 9px;font-size:10px;min-height:28p
           </div>
           <div class="settings-section">
             <h4>Report a problem</h4>
-            <p class="hint" id="bugReportStatusHint" style="margin:0 0 8px">Start recording — keep marking regions / pasting screenshots across any settings page, then End to email.</p>
+            <p class="hint" id="bugReportStatusHint" style="margin:0 0 8px">Start recording — keep marking regions / pasting screenshots across any settings page, then End.</p>
             <div class="sc-connect-actions">
               <button type="button" class="btn primary" id="bugReportStartBtn" onclick="startBugReport()">🐞 Start report</button>
               <button type="button" class="btn" id="bugReportMarkBtn" onclick="bugReportMarkRegion()" hidden>Mark region</button>
@@ -3728,7 +3728,22 @@ async function api(path,opts={}){
 
 // ===== Report a problem — continuous session until End (regions + clipboard images + action audit) =====
 (function(){
-  const MAIL='jianhong@netie.ai';
+  function bugReportDestination(){
+    // No destination is configured. Do not invent an address or an env var.
+    return '';
+  }
+  function bugClickRecord(el){
+    if(!el)return {el:'unknown'};
+    const id=el.id?'#'+el.id:'';
+    const cls=(el.className&&typeof el.className==='string')?'.'+String(el.className).trim().split(/\s+/).slice(0,3).join('.'):'';
+    const tag=el.tagName?String(el.tagName).toLowerCase():'unknown';
+    return {el:tag+id+cls};
+  }
+  function bugReportAttempt(message){
+    void message;
+    bugReportDestination();
+    return {ok:false,error:'no_report_destination',posted:false,log:{type:'report_refused',error:'no_report_destination'}};
+  }
   let box=null,drag=null,session=null;
   function esc2(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
   function nowIso(){return new Date().toISOString()}
@@ -3863,7 +3878,7 @@ async function api(path,opts={}){
     const hint=$('bugReportStatusHint');
     if(hint)hint.textContent=on
       ?('Recording — mark regions, paste screenshots, browse any settings page. Press End when done. Esc leaves the mark step. Cancel ends the report.')
-      :('Start recording — keep marking regions / pasting screenshots across any settings page, then End to email.');
+      :('Start recording — keep marking regions / pasting screenshots across any settings page, then End.');
     ['bugReportMarkBtn','bugReportEndBtn'].forEach(id=>{const el=$(id);if(el)el.hidden=!on});
     const startBtn=$('bugReportStartBtn');if(startBtn)startBtn.textContent=on?'🐞 Recording…':'🐞 Start report';
   }
@@ -3874,11 +3889,7 @@ async function api(path,opts={}){
   }
   window.pushBugAudit=(type,detail)=>pushEvent(type,detail);
   function describeEl(el){
-    if(!el)return 'unknown';
-    const id=el.id?'#'+el.id:'';
-    const cls=(el.className&&typeof el.className==='string')?'.'+el.className.trim().split(/\s+/).slice(0,3).join('.'):'';
-    const txt=(el.textContent||'').replace(/\s+/g,' ').trim().slice(0,80);
-    return `${el.tagName.toLowerCase()}${id}${cls} "${txt}"`;
+    return bugClickRecord(el).el;
   }
   function startBugReport(opts){
     if(session){bugReportMarkRegion();return}
@@ -4018,10 +4029,10 @@ async function api(path,opts={}){
     const d=document.createElement('div');d.id='bugDialog';
     d.innerHTML=`<h4>🐞 End report &amp; send</h4>
       <textarea id="bugDesc" placeholder="Summarize the bug (optional — audit trail is already attached)…"></textarea>
-      <div class="meta">${snap.regions.length} region(s) · ${snap.images.length} image(s) · ${snap.events.length} audited actions<br>JSON bundle downloads so screenshots stay with the report.</div>
+      <div class="meta">${snap.regions.length} region(s) · ${snap.images.length} image(s) · ${snap.events.length} audited actions<br>Sending needs a configured destination.</div>
       <div class="row">
         <button type="button" class="btn" onclick="__bugDiscard()">Discard</button>
-        <button type="button" class="btn primary" onclick="__bugSend()">Send email</button>
+        <button type="button" class="btn primary" onclick="__bugSend()">Send</button>
       </div>`;
     document.body.appendChild(d);d.style.display='block';
     window.__bugPending=snap;
@@ -4036,18 +4047,15 @@ async function api(path,opts={}){
   }
   function send(){
     const pending=window.__bugPending||session;if(!pending)return;
-    session=pending;
     const desc=(document.getElementById('bugDesc')||{}).value||'';
-    const body=buildBody(desc);
-    downloadBundle(desc);
-    try{navigator.clipboard&&navigator.clipboard.writeText(body)}catch(e){}
-    const href='mailto:'+MAIL+'?subject='+encodeURIComponent('AirGPT problem — '+(pending.regions[0]?.panel||pending.regions[0]?.view||'app')+' · '+pending.regions.length+'r/'+pending.images.length+'img')+'&body='+encodeURIComponent(body.slice(0,1800)+(body.length>1800?'\n\n(Full audit copied to clipboard + JSON downloaded)':''));
+    const attempt=bugReportAttempt(desc);
+    pending.events=pending.events||[];
+    pending.events.push({t:nowIso(),type:attempt.log.type,detail:{error:attempt.log.error}});
     stopListeners();
     session=null;window.__bugPending=null;
     const d=document.getElementById('bugDialog');if(d)d.remove();
     syncUi();
-    window.location.href=href;
-    if(typeof toast==='function')toast('Opening email to '+MAIL+' — audit copied · JSON downloaded');
+    if(typeof toast==='function')toast(attempt.error);
   }
   window.startBugReport=startBugReport;
   window.bugReportMarkRegion=bugReportMarkRegion;

@@ -418,6 +418,25 @@ def _resolve_engine_for_loop() -> tuple[str, str, dict[str, Any]]:
     return base, key, raw
 
 
+def _run_body_keeps_stopped(data: Any) -> dict[str, Any] | None:
+    """Hand back a Cortex body that already contains a stopped event.
+
+    A non-ok JSON body used to be replaced by an error string, which dropped
+    that event. This is one response body, not a live stream.
+    """
+    if isinstance(data, dict):
+        events = data.get("events")
+        stopped = data.get("type") == "stopped" or data.get("stop_reason") == "stopped"
+        if not stopped and isinstance(events, list):
+            stopped = any(isinstance(ev, dict) and ev.get("type") == "stopped" for ev in events)
+        if stopped:
+            return data
+        return None
+    if isinstance(data, list) and any(isinstance(ev, dict) and ev.get("type") == "stopped" for ev in data):
+        return {"ok": False, "events": list(data)}
+    return None
+
+
 def engine_agent_loop(
     prompt: str,
     *,
@@ -429,8 +448,15 @@ def engine_agent_loop(
     params: dict | None = None,
     max_tokens: int = 0,
     timeout: float = 120.0,
+    skill_pack: str = "",
+    token_budget: int = 0,
 ) -> dict[str, Any]:
-    """POST /api/engine/run architecture_preset=agent (F20b quality loop)."""
+    """POST /api/engine/run architecture_preset=agent (F20b quality loop).
+
+    EngineRunIn accepts prompt, architecture_preset, dag, session_id, action_id,
+    and params. It has no skill pack or token budget field, so those caller
+    values stay off the payload.
+    """
     ensure_engine(wait_sec=8.0)
     base, key, raw = _resolve_engine_for_loop()
     if str(raw.get("surface") or "") == "constructor":
@@ -468,7 +494,14 @@ def engine_agent_loop(
         body["params"] = dict(params)
     if max_tokens:
         body["max_tokens"] = max(256, min(int(max_tokens), 8192))
+    if skill_pack or token_budget:
+        # Caller may pass a skill pack and a token budget. The run route has
+        # no fields for them, so they are not added here.
+        pass
     data = _post("/api/engine/run", body, timeout=float(timeout), base=base, key=key)
+    kept = _run_body_keeps_stopped(data)
+    if kept is not None:
+        return kept
     if isinstance(data, dict) and data.get("ok"):
         return data
     if isinstance(data, dict):
