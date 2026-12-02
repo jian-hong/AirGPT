@@ -1,1 +1,11 @@
-/* Share-guest presentation. Lane owns this file. */
+/* A share guest does not get the owner's controls. The server refuses them too. */
+html.share-guest .composer,
+html.share-guest #chatShareBtn,
+html.share-guest #mShare,
+html.share-guest [data-act="share"],
+html.share-guest [data-act="rename"],
+html.share-guest .msg-fork,
+html.share-guest [data-snip],
+html.share-guest .pal-item[data-guest-hide] {
+  display: none !important;
+}
