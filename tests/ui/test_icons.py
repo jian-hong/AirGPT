@@ -17,6 +17,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 os.environ.setdefault("AIRGPT_NO_BROWSER", "1")
 
+from tests.ui.pw_sync import playwright_sync_api_available  # noqa: E402
+
 PAGE = (ROOT / "index.html").read_text(encoding="utf-8")
 ICONS = (ROOT / "ui" / "icons.svg").read_text(encoding="utf-8")
 
@@ -47,8 +49,11 @@ def airgpt_url(tmp_path, monkeypatch):
     srv.server_close()
 
 
+@pytest.mark.skipif(
+    not playwright_sync_api_available(),
+    reason="playwright.sync_api not installed (tests/playwright is not the SDK)",
+)
 def test_no_glyph_is_reused_for_different_actions(airgpt_url):
-    pytest.importorskip("playwright")
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as p:
