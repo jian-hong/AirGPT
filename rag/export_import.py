@@ -523,6 +523,27 @@ def _build_workbook(sheets: list[tuple[str, bytes, dict]]) -> bytes:
     return out.getvalue()
 
 
+def _attach_v1_text_notice(out: dict, manifest: dict) -> None:
+    """A format-version-1 pack with no packed sheet is text, and the result says so.
+
+    A sheet packed as CSV (table_sheet) is structured and keeps the current import.
+    A pack that has none of those imported as text. The notice says it has no
+    structured tables.
+    """
+    try:
+        ver = int(manifest.get("version") or 0)
+    except (TypeError, ValueError):
+        return
+    if ver != 1:
+        return
+    sources = manifest.get("sources") if isinstance(manifest.get("sources"), list) else []
+    if any(isinstance(entry, dict) and entry.get("table_sheet") for entry in sources):
+        return
+    note = "This format-version-1 pack imported as text and has no structured tables."
+    prev = str(out.get("notice") or "").strip()
+    out["notice"] = (prev + " " + note).strip() if prev else note
+
+
 def import_pack(
     zip_bytes: bytes,
     *,
@@ -647,7 +668,7 @@ def import_pack(
                     int(src["id"]), str(src.get("status") or "ready"), meta=meta
                 )
             if not ingest_out.get("ok"):
-                return {
+                failed = {
                     "ok": False,
                     "error": ingest_out.get("error") or "ingest failed",
                     "space": space,
@@ -655,6 +676,8 @@ def import_pack(
                     "chunks": 0,
                     "chats": 0,
                 }
+                _attach_v1_text_notice(failed, manifest)
+                return failed
 
         chats_imported = 0
         if "chats.json" in zf.namelist():
@@ -705,6 +728,7 @@ def import_pack(
                 "These spreadsheets and document tables came back as text and cannot be calculated: " + ", ".join(as_text)
                 + ". Add the original files again to get totals and counts."
             )
+        _attach_v1_text_notice(out, manifest)
         return out
 
 
