@@ -277,30 +277,116 @@ class _PrivateAddress(Exception):
     pass
 
 
-def _check_public_url(u: str) -> None:
-    """Raise _PrivateAddress unless u is http(s) and every resolved address is public."""
+# Addresses already checked during one open. The connect uses this result and
+# does not look the name up again (a second lookup is the DNS-rebinding gap).
+_pin_tls = threading.local()
+
+
+def _resolve_public(u: str) -> str:
+    """Return the public address to connect to. Raises _PrivateAddress otherwise.
+
+    Every address the name resolves to must be public. The returned address is
+    the one the socket connects to.
+    """
     import ipaddress
     import socket
 
     parts = urllib.parse.urlsplit(u)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise _PrivateAddress("not a web link")
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    key = (parts.hostname.lower(), port)
+    pins = getattr(_pin_tls, "pins", None)
+    if isinstance(pins, dict) and key in pins:
+        return pins[key]
     try:
-        infos = socket.getaddrinfo(parts.hostname, parts.port or 80, proto=socket.IPPROTO_TCP)
+        infos = socket.getaddrinfo(parts.hostname, port, proto=socket.IPPROTO_TCP)
     except OSError as e:
         raise _PrivateAddress(f"could not resolve the address ({e})")
+    chosen = ""
     for info in infos:
         ip = ipaddress.ip_address(info[4][0].split("%")[0])
         if getattr(ip, "ipv4_mapped", None):
             ip = ip.ipv4_mapped
         if not ip.is_global:
             raise _PrivateAddress("private address")
+        if not chosen:
+            chosen = str(ip)
+    if not chosen:
+        raise _PrivateAddress("could not resolve the address")
+    if isinstance(pins, dict):
+        pins[key] = chosen
+    return chosen
+
+
+def _check_public_url(u: str) -> None:
+    """Raise _PrivateAddress unless u is http(s) and every resolved address is public."""
+    _resolve_public(u)
+
+
+def _pinned_connection(pin: str, https: bool):
+    """HTTP(S) connection that dials `pin` and never resolves the name again."""
+    import http.client
+    import socket
+
+    base = http.client.HTTPSConnection if https else http.client.HTTPConnection
+
+    class _Pinned(base):
+        def connect(self):
+            family = socket.AF_INET6 if ":" in pin else socket.AF_INET
+            sock = socket.socket(family, socket.SOCK_STREAM)
+            if self.timeout is not None and self.timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
+                sock.settimeout(self.timeout)
+            try:
+                sock.connect((pin, self.port))
+            except Exception:
+                sock.close()
+                raise
+            try:
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except OSError:
+                pass
+            self.sock = sock
+            if self._tunnel_host:
+                self._tunnel()
+            if https:
+                name = self._tunnel_host or self.host
+                self.sock = self._context.wrap_socket(self.sock, server_hostname=name)
+
+    return _Pinned
+
+
+class _PinnedHTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        ip = _resolve_public(req.full_url)
+        return self.do_open(_pinned_connection(ip, False), req)
+
+
+class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        ip = _resolve_public(req.full_url)
+        return self.do_open(_pinned_connection(ip, True), req, context=self._context)
 
 
 class _PublicOnlyRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         _check_public_url(newurl)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _open_public(req: urllib.request.Request, timeout: float):
+    """Open req after one public-address check, connecting to that address."""
+    _pin_tls.pins = {}
+    try:
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}),
+            _PinnedHTTPHandler,
+            _PinnedHTTPSHandler,
+            _PublicOnlyRedirect,
+        )
+        return opener.open(req, timeout=timeout)
+    finally:
+        _pin_tls.pins = None
 
 
 def _fetch_url_evidence(urls: list[str], *, max_chars: int = 1800) -> str:
@@ -316,8 +402,7 @@ def _fetch_url_evidence(urls: list[str], *, max_chars: int = 1800) -> str:
                 headers={"User-Agent": "AirGPT/1.0 (link-grounding; +local)"},
             )
             if restricted:
-                _check_public_url(u)
-                opened = urllib.request.build_opener(_PublicOnlyRedirect).open(req, timeout=8)
+                opened = _open_public(req, 8)
             else:
                 opened = urllib.request.urlopen(req, timeout=8)
             with opened as r:

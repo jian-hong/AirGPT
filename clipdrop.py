@@ -128,6 +128,61 @@ AI_RATE_LIMIT_SEC = 60
 MAX_ARMED_SKILLS = 3
 _online_cache: dict = {"ok": True, "ts": 0.0}
 _auth_fails: dict[str, list[float]] = {}
+# One bucket per client address. The lockout itself stays 20 failures inside 5 minutes.
+# The cap only limits how many addresses are remembered, so a flood of new addresses
+# cannot grow this table without bound. A bucket that has already locked out is kept.
+_AUTH_FAIL_WINDOW = 300
+_AUTH_FAIL_LIMIT = 20
+_AUTH_FAIL_MAX_BUCKETS = 1024
+_AUTH_FAIL_OVERFLOW = "\x00"
+
+
+def _auth_fail_prune(now: float) -> None:
+    for key in list(_auth_fails):
+        live = [t for t in _auth_fails[key] if now - t < _AUTH_FAIL_WINDOW]
+        if live:
+            _auth_fails[key] = live
+        else:
+            del _auth_fails[key]
+
+
+def _auth_fail_evict(now: float) -> None:
+    """Make one free slot. Never drop an address that is already locked out."""
+    _auth_fail_prune(now)
+    while len(_auth_fails) >= _AUTH_FAIL_MAX_BUCKETS:
+        unlocked = [k for k, ts in _auth_fails.items() if len(ts) < _AUTH_FAIL_LIMIT]
+        if not unlocked:
+            return
+        unlocked.sort(key=lambda k: (len(_auth_fails[k]), min(_auth_fails[k])))
+        del _auth_fails[unlocked[0]]
+
+
+def _auth_fail_live(key: str, now: float) -> list[float]:
+    live = [t for t in _auth_fails.get(key, ()) if now - t < _AUTH_FAIL_WINDOW]
+    if key in _auth_fails:
+        if live:
+            _auth_fails[key] = live
+        else:
+            del _auth_fails[key]
+    return live
+
+
+def _auth_fail_add(key: str, now: float | None = None) -> int:
+    """Record one failure. Returns how many live failures that bucket now holds."""
+    now = time.time() if now is None else now
+    if key not in _auth_fails:
+        _auth_fail_evict(now)
+        if len(_auth_fails) >= _AUTH_FAIL_MAX_BUCKETS:
+            key = _AUTH_FAIL_OVERFLOW
+    live = [t for t in _auth_fails.get(key, ()) if now - t < _AUTH_FAIL_WINDOW]
+    live.append(now)
+    _auth_fails[key] = live
+    return len(live)
+
+
+def _auth_fail_blocked(key: str, now: float | None = None) -> bool:
+    now = time.time() if now is None else now
+    return len(_auth_fail_live(key, now)) >= _AUTH_FAIL_LIMIT
 _qr_session_token = ""
 _network_epoch = 0
 NET_STATE_FILE = DATA_DIR / "network.json"
@@ -1976,6 +2031,31 @@ def _is_safety_zip(p: Path) -> bool:
     return p.name.startswith("pre-restore-") and p.suffix == ".zip"
 
 
+# Three copies are the bound. Each one sits in the data folder, and the restore cap is
+# four times that folder, so keeping every copy would let the cap climb on every restore.
+_SAFETY_ZIP_KEEP = 3
+
+
+def _prune_safety_zips() -> None:
+    found = [p for p in DATA_DIR.glob("pre-restore-*.zip") if _is_safety_zip(p) and p.is_file()]
+    found.sort(key=lambda p: (p.stat().st_mtime_ns, p.name))
+    for old in found[:-_SAFETY_ZIP_KEEP]:
+        try:
+            old.unlink()
+        except OSError:
+            pass
+
+
+def _restore_cap_error(cap: int, saved: str = "") -> str:
+    msg = (
+        "This backup unpacks to far more data than this PC holds, so it was not restored. "
+        f"The cap is {cap} bytes and there is no override. Nothing was changed."
+    )
+    if saved:
+        msg += f" Your data was also saved to {saved}."
+    return msg
+
+
 def _zip_data_folder(zf, *, for_backup: bool) -> list[str]:
     """Add the data folder to zf as data/... Returns the names added.
     A backup leaves out secrets and safety copies; a safety copy keeps everything."""
@@ -1987,8 +2067,12 @@ def _zip_data_folder(zf, *, for_backup: bool) -> list[str]:
         if not p.is_file() or _is_safety_zip(p) or p.name.endswith((".tmp", ".restoring")):
             continue
         rel = p.relative_to(data_dir)
-        if for_backup and len(rel.parts) == 1 and p.name in _BACKUP_SECRET_FILES:
-            continue
+        if for_backup and len(rel.parts) == 1:
+            low = p.name.casefold()
+            secret = p.name in _BACKUP_SECRET_FILES or low in {n.casefold() for n in _BACKUP_SECRET_FILES}
+            # env.local is the API-key file. A backup never carries it, at the app root or here.
+            if secret or low == "env.local" or low.startswith(".env"):
+                continue
         name = (Path("data") / rel).as_posix()
         zf.write(p, name)
         added.append(name)
@@ -2174,7 +2258,7 @@ def _restore_package(blob: bytes) -> tuple[int, dict]:
             pass
         cap = max(_RESTORE_MIN_CAP, _RESTORE_CAP_FACTOR * have_now)
         if need > cap:
-            return 400, {"error": "This backup unpacks to far more data than this PC holds, so it was not restored. Nothing was changed.", "skipped": skipped}
+            return 400, {"error": _restore_cap_error(cap), "skipped": skipped, "cap": cap}
         try:
             need += have_now
             free = shutil.disk_usage(DATA_DIR if DATA_DIR.is_dir() else DATA_DIR.parent).free
@@ -2230,8 +2314,7 @@ def _restore_package(blob: bytes) -> tuple[int, dict]:
                         written += len(chunk)
                         if written > cap:
                             _undo_stage()
-                            return 400, {"error": "This backup unpacks to far more data than this PC holds, so it was not restored. Nothing was changed. "
-                                                  f"Your data was also saved to {safety}.", "safety_copy": str(safety), "skipped": skipped}
+                            return 400, {"error": _restore_cap_error(cap, str(safety)), "safety_copy": str(safety), "skipped": skipped, "cap": cap}
                         dst.write(chunk)
                 if target.suffix.lower() in (".db", ".sqlite", ".sqlite3"):
                     why = _db_refusal(tmp, target.relative_to(DATA_DIR).as_posix())
@@ -2284,6 +2367,7 @@ def _restore_package(blob: bytes) -> tuple[int, dict]:
     except Exception as e:
         print(f"[restore] upgrade after restore failed: {e}")
         upgrade_note = "Restart the app so it can finish updating the restored data. "
+    _prune_safety_zips()
     return 200, {
         "ok": True,
         "restored": len(tmps),
@@ -3955,22 +4039,19 @@ class Handler(BaseHTTPRequestHandler):
         # *creates* the session, and a missing passcode is not passcode_required.
         if not st.get("passcode_required"):
             return True
-        # Rate-limit brute force from LAN/WiFi attackers
+        # Rate-limit brute force from LAN/WiFi attackers. The 20-in-5-minutes lockout is unchanged.
         now = time.time()
-        fails = _auth_fails.get(ip, [])
-        fails = [t for t in fails if now - t < 300]
-        _auth_fails[ip] = fails
-        if len(fails) >= 20:
+        if _auth_fail_blocked(ip, now):
             if app_audit:
                 app_audit.log("auth_blocked", ip=ip, detail=path, ok=False)
             return False
         tok = self._request_token(allow_query=path.startswith("/data/"))
         ok = app_auth.verify_token(tok)
         if not ok:
-            _auth_fails[ip].append(now)
+            nfail = _auth_fail_add(ip, now)
             if app_audit:
                 app_audit.log("auth_fail", ip=ip, detail=path, ok=False)
-            if email_resend and len(_auth_fails[ip]) == 10:
+            if email_resend and nfail == 10:
                 email_resend.send_security_alert(
                     f"10 failed auth from {ip}",
                     f"Path: {path}\nTime: {datetime.now().isoformat()}\nPossible WiFi/port attack.",
@@ -4074,15 +4155,12 @@ class Handler(BaseHTTPRequestHandler):
         if _is_local_host(ip):
             return False
         key = self._guess_key(ip)
-        now = time.time()
-        fails = [t for t in _auth_fails.get(key, []) if now - t < 300]
-        _auth_fails[key] = fails
-        return len(fails) >= 20
+        return _auth_fail_blocked(key, time.time())
 
     def _note_passcode_fail(self, ip: str) -> None:
         if _is_local_host(ip):
             return
-        _auth_fails.setdefault(self._guess_key(ip), []).append(time.time())
+        _auth_fail_add(self._guess_key(ip), time.time())
 
     def send_header(self, keyword, value):
         if keyword.lower() == "content-type":
@@ -5721,6 +5799,13 @@ class Handler(BaseHTTPRequestHandler):
             fmt = (q.get("format", ["md"])[0] or "md").lower()
             if fmt not in ("md", "json"):
                 return self._json(400, {"error": "format must be md or json"})
+            # A joined phone may export this one chat. A share guest may not.
+            # The whole-PC backup is /api/export, which stays host-only.
+            scoped = self._guest_scope()
+            if scoped:
+                if int(scoped.get("session_id") or 0) != sid:
+                    return self._json(404, {"error": "Chat not found."})
+                return self._json(403, {"error": "A shared link cannot export."})
             bad = self._chat_tools_guard(sid, write=False)
             if bad:
                 return self._json(bad[0], {"error": bad[1]})
