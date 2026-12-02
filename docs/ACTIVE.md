@@ -119,6 +119,11 @@ What exists in this repo and where. Update when structure changes, not when stat
 - `ui/icons.svg` + `ui/icons.css` -- Lucide sprite. Menu, group, filter,
   instructions and collapse each have their own icon; invite cards use it
   too. Icon buttons 36px, 44px on touch.
+- `ui/tokens.css`, `ui/base.css`, `ui/components.css` -- shell tokens and the
+  styles that used to live in the two `index.html` style blocks. Tokens
+  (`--airgpt-*`) load first, then base, then phone/touch/icons, then
+  components. Repeated static inline styles are classes on the component
+  sheet. Scripts stay in `index.html`.
 - Rendering: `renderMd` caps KaTeX (`_KATEX_SAFE`, a TeX length limit,
   no `\def`-style macros) and runs `cleanMermaidSvg` after Mermaid draws, so
   labels and themeCSS cannot carry page ids; `sanitizeHtml` also drops

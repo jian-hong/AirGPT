@@ -2,6 +2,20 @@
 
 Append-only. Never edited, only added to. Newest first.
 
+## 2026-12-02 -- AIRGPT-UI-03: extract CSS and tokens from index.html (#108)
+
+- Both `<style>` blocks moved out of `index.html` into `ui/base.css` and
+  `ui/components.css`, linked in the same order (base, then phone/touch/icons,
+  then components). `ui/tokens.css` is linked first. `--airgpt-*` holds the
+  colours, radii, type scale and control heights; the shell variables point
+  at them and the values are the previous literals.
+- Inline `style` attributes that repeated three or more times are classes in
+  `ui/components.css`. Three `display:none` attributes stay, because the page
+  shows those controls by clearing the inline style. Scripts, handler names
+  and `onclick` values are unchanged.
+- No Orca, Rakazo or Guaca source was copied. Checks:
+  `tests/ui/test_css_extraction.py` and `tests/ui/test_css_extraction.spec.ts`.
+
 ## 2026-12-02 -- AIRGPT-PUSH-16: host notification queue, flag off (#105)
 
 - `POST /api/push/notify` and `GET /api/push/pending` are host-only. The body
