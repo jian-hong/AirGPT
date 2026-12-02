@@ -2850,6 +2850,10 @@ body.theme-light #hubMiniCard .btn{padding:3px 9px;font-size:10px;min-height:28p
 </style>
 <link rel="stylesheet" href="/ui/phone.css"/>
 <link rel="stylesheet" href="/ui/touch.css"/>
+<link rel="stylesheet" href="/ui/guest_view.css"/>
+<link rel="stylesheet" href="/ui/archive_ui.css"/>
+<link rel="stylesheet" href="/ui/sheet_view.css"/>
+<link rel="stylesheet" href="/ui/a11y_pass.css"/>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" media="print" onload="this.media='all'"/>
 <noscript><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css"/></noscript>
 </head>
@@ -17018,6 +17022,7 @@ async function tryQrAutoLogin(){
   const ok=await checkAuth();
   if(ok)await bootApp();
   else layoutComposerChrome();
+  if(window.AirUI&&AirUI.runBoot)AirUI.runBoot();
 })();
 </script>
 <script src="/OpenIDE/ui/openide.js"></script>
@@ -17030,6 +17035,13 @@ async function tryQrAutoLogin(){
 <script src="/ui/voice.js"></script>
 <script src="/ui/snippets.js"></script>
 <script src="/ui/palette.js"></script>
+<script src="/ui/guest_view.js"></script>
+<script src="/ui/insights_ui.js"></script>
+<script src="/ui/archive_ui.js"></script>
+<script src="/ui/readaloud.js"></script>
+<script src="/ui/chart_intent.js"></script>
+<script src="/ui/sheet_view.js"></script>
+<script src="/ui/build_ops.js"></script>
 <script>
 /* ---- BYO Key Vault popup (data: GET /api/keyvault · save: POST /api/settings) ---- */
 let _kvData=null;
