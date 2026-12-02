@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import html as _html
 import ipaddress
 import io
 import json
@@ -16,13 +17,19 @@ import shutil
 import socket
 import struct
 import subprocess
+import tempfile
 import threading
 import time
 import uuid
 import webbrowser
-from datetime import datetime
+from datetime import datetime, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+# Default listen backlog is 5. A burst (25 phones accepting the clickwrap at once)
+# fills that queue and the kernel resets the socket before accept(). The handler
+# threads do the work; this only holds the handshake.
+ThreadingHTTPServer.request_queue_size = 128
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
@@ -1288,7 +1295,10 @@ _HOST_ONLY_PREFIXES: tuple[str, ...] = (
     "/api/desktop",     # computer-use observe/plan/click/type (host PC only)
     "/api/admin",       # admin dashboard data (covers /api/admin[/*])
     "/api/audit",       # audit trail (covers /api/audit[/*])
-    "/api/netie/",      # Netie account link / login / logout (writes the user-level account file)
+    # S1-02 / F92a: a joined guest holds a valid token but must not reach these.
+    # _auth_ok returns True for every /api/netie/*, so this prefix is the only guard.
+    # "/api/netie" (no trailing slash) also covers /api/netie/account.
+    "/api/netie",       # Netie account read / relink / logout
     "/api/input-notes", # keystroke-note recorder start/stop/append and the saved notes
     "/api/restart-tunnel",  # drops the tunnel for every phone
     "/api/bundle",      # local service token and first-run setup (host only)
@@ -1300,10 +1310,19 @@ _HOST_ONLY_PREFIXES: tuple[str, ...] = (
 )
 
 # A machine-level write that only the host may do, while a read stays open (the page
-# shows the licence state on every device).
+# shows the licence state on every device). /api/legal/accept records the host's
+# clickwrap; a guest holding a token must not write it. GET stays open.
 _HOST_ONLY_WRITES: tuple[str, ...] = (
     "/api/license",     # activate / set the account email
+    "/api/legal/accept",
 )
+
+# Routes whose READ stays open to a token holder (the plan chip polls GET /api/license)
+# but whose WRITE is host-only. A prefix cannot say that, so it is method-aware.
+# /api/legal/accept (LEGAL-02) records the HOST's acceptance of the Terms: a guest
+# holding a token must not be able to write it. GET /api/legal/status stays open.
+_HOST_ONLY_WRITE_PATHS: frozenset[str] = frozenset({"/api/license", "/api/legal/accept"})
+_WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
 def _is_host_only_path(path: str, method: str = "GET") -> bool:
@@ -1458,6 +1477,31 @@ _GUEST_POST: frozenset = frozenset({
 _GUEST_PREFIXES: tuple[str, ...] = ("/ui/", "/OpenIDE/ui/", "/data/", "/api/auth/")
 
 
+def _is_host_only_write(method: str, path: str) -> bool:
+    return (method or "").upper() in _WRITE_METHODS and path in _HOST_ONLY_WRITE_PATHS
+
+
+# /data/ is the upload store the UI links to (files/<day>/<id>.<ext>, thumbs/<id>.jpg;
+# see save_file). It is also where every credential, join code, passcode hash, licence,
+# audit trail and SQLite file lives, one level up or in a sibling folder. A guest gets
+# the two upload folders and nothing else; the host keeps the whole tree.
+_GUEST_DATA_DIRS = frozenset({"files", "thumbs"})
+
+
+def _guest_may_read_data(real: Path, data_root: Path) -> bool:
+    """Decide on the resolved path, never on the spelling the caller used.
+
+    Resolving first means case (FILES), a trailing dot, an 8.3 short name or a junction
+    cannot turn a root-level state file into something that looks like an upload. A
+    root-level file has fewer than two parts, so it is refused whatever it is called.
+    """
+    try:
+        parts = real.relative_to(data_root).parts
+    except (ValueError, OSError):
+        return False
+    return len(parts) >= 2 and parts[0].lower() in _GUEST_DATA_DIRS
+
+
 # HOST-DEMO-02 / F8a: non-local clients must complete POST /api/establish before
 # /api/ai/* and the chat POST paths the phone uses. Local host keeps today's path.
 # A leftover token (issued, never bound) is refused until it is bound here.
@@ -1565,7 +1609,7 @@ def _forwarded_client_ip(headers, direct_ip: str) -> str | None:
     # us: cloudflared sets CF-Connecting-IP, localtunnel sets X-Forwarded-For and
     # touches nothing Cloudflare-shaped, and serveo/localhost.run are raw ssh
     # forwards that set neither. So a caller could send CF-Connecting-IP: 127.0.0.1
-    # and _is_local_host() would hand a remote peer all 17 _HOST_ONLY_PREFIXES,
+    # and _is_local_host() would hand a remote peer every _HOST_ONLY_PREFIXES entry,
     # /api/terminal/ and /api/fs/ included. Verified against a live loca.lt tunnel:
     # GET /api/audit returned 403 bare and 200 with that one header.
     # A request that arrived over a tunnel is remote by definition, so a forwarded
@@ -3512,6 +3556,357 @@ def _route_int(raw, *, lo: int = 0, hi: int = 2**62) -> int | None:
     return n if lo <= n <= hi else None
 
 
+# ---------------------------------------------------------------------------
+# LEGAL-01 / LEGAL-02 (EPIC-D12): the in-app legal surface.
+#
+# Honest limit (LEGAL-02): this gates the UI and records consent. It does NOT stop a
+# local HTTP client. A script, a test or curl on the host machine keeps using the API
+# whether or not the dialog was accepted, and the server never refuses a request
+# because the consent record is missing. The record means "the person at this host's UI
+# ticked 18+ and Accept for legal version X at time T"; it is kept local under data/ and
+# holds no date of birth, name or email.
+# ---------------------------------------------------------------------------
+def _resolve_legal_dir(env=None) -> Path:
+    raw = ((os.environ if env is None else env).get("AIRGPT_LEGAL_DIR") or "").strip()
+    return Path(raw).expanduser() if raw else ROOT / "legal"
+
+
+# terms.md / privacy.md / contact.md / VERSION live here. Overridable so tests (and any
+# build that keeps the text elsewhere) can point at a temp folder.
+LEGAL_DIR = _resolve_legal_dir()
+# Only these three names are routable. The URL is matched against this table verbatim:
+# nothing is decoded, joined or resolved from what the caller typed.
+_LEGAL_DOCS = {"terms": "Terms of Use", "privacy": "Privacy notice", "contact": "Contact"}
+_LEGAL_MAX_BYTES = 256 * 1024
+_LEGAL_NO_VERSION = "unversioned"  # no legal/VERSION: consent can still be recorded
+_LEGAL_CSP = (
+    "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; "
+    "form-action 'none'; frame-ancestors 'none'"
+)
+
+
+# NUL, zero-width / direction marks, bidi embeddings and isolates, and a stray BOM. None of
+# them belongs in a legal text and the bidi ones can make escaped text read differently from
+# what is stored. Removed from every file read, before it is rendered or compared.
+_LEGAL_STRIP = re.compile("[\x00\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
+
+
+def _legal_read(filename: str, limit: int) -> str | None:
+    """One file from LEGAL_DIR, or None. `filename` is always one of our own constants.
+
+    A symlink (or anything that resolves outside the legal directory, such as a link
+    farther up the path or a junction) is refused, so a planted legal/terms.md pointing at
+    data/auth_tokens.json cannot be served through the public /legal/ routes.
+    """
+    try:
+        base = LEGAL_DIR.resolve()
+        p = LEGAL_DIR / filename
+        if p.is_symlink():
+            return None
+        real = p.resolve()
+        real.relative_to(base)  # ValueError when it is not inside the legal directory
+        if not real.is_file() or real.stat().st_size > limit:
+            return None
+        return _LEGAL_STRIP.sub("", real.read_bytes().decode("utf-8-sig", errors="replace"))
+    except (OSError, ValueError):
+        return None
+
+
+def _legal_version() -> str:
+    """Current legal/VERSION: its first non-blank line that is not a '#' comment."""
+    for line in (_legal_read("VERSION", 4096) or "").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            return line[:64]
+    return _LEGAL_NO_VERSION
+
+
+# Escaped markdown renderer. The rule that keeps it safe: every character that came from
+# the source goes through html.escape() BEFORE any markup is added, and the only tags
+# ever emitted are the fixed ones below. There is no raw-HTML passthrough, no attribute
+# taken from the source other than a link's href, and an href is only emitted when it
+# starts with http:// or https:// (javascript:, data:, vbscript:, relative ... are
+# rendered as the link's plain text).
+# Every quantifier that can meet attacker-shaped text is bounded, and a link label cannot
+# contain '[', so '[' repeated 40000 times fails each start in O(1) instead of rescanning
+# the rest of the line from every one of them (that was ~50 s for 40000 characters).
+_MD_INLINE = re.compile(
+    r"`(?P<code>[^`\n]+)`"
+    r"|\[(?P<label>[^\[\]\n]{1,200})\]"
+    r"\((?P<url>(?:[^()\s]|\([^()\s]{0,500}\)){0,2000})\)"  # url: one paren level
+    r"|\*\*(?P<bold>.+?)\*\*"
+    r"|\*(?P<em>[^\s*](?:[^*\n]*[^\s*])?)\*"  # *italic*, but not "2 * 3 * 4"
+)
+_MD_INLINE_NOLINK = re.compile(
+    r"`(?P<code>[^`\n]+)`|\*\*(?P<bold>.+?)\*\*|\*(?P<em>[^\s*](?:[^*\n]*[^\s*])?)\*"
+)
+# The optional closing '###' is stripped in _md_heading_text, not in the pattern: a lazy
+# group followed by "[ \t]*#*[ \t]*$" is quadratic on a heading line full of spaces.
+_MD_HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.*)$")
+_MD_RULE = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
+_MD_BULLET = re.compile(r"^[ \t]*[-*+][ \t]+(.*)$")
+_MD_NUMBER = re.compile(r"^[ \t]*\d{1,9}[.)][ \t]+(.*)$")
+_MD_QUOTE = re.compile(r"^ {0,3}>[ \t]?(.*)$")
+_MD_SEP_CELL = re.compile(r"^:?-+:?$")
+
+
+def _md_inline(text: str, links: bool = True) -> str:
+    out: list[str] = []
+    pos = 0
+    for m in (_MD_INLINE if links else _MD_INLINE_NOLINK).finditer(text):
+        out.append(_html.escape(text[pos:m.start()]))
+        pos = m.end()
+        if m.group("code") is not None:
+            out.append("<code>" + _html.escape(m.group("code")) + "</code>")
+        elif m.group("bold") is not None:
+            out.append("<strong>" + _md_inline(m.group("bold"), links) + "</strong>")
+        elif m.group("em") is not None:
+            out.append("<em>" + _md_inline(m.group("em"), links) + "</em>")
+        else:
+            label = _md_inline(m.group("label"), False)
+            url = m.group("url")
+            if url.lower().startswith(("http://", "https://")):
+                out.append(
+                    '<a href="' + _html.escape(url, quote=True)
+                    + '" target="_blank" rel="noopener noreferrer">' + label + "</a>"
+                )
+            else:
+                out.append(label)
+    out.append(_html.escape(text[pos:]))
+    return "".join(out)
+
+
+def _md_heading_text(raw: str) -> str:
+    text = raw.rstrip()
+    bare = text.rstrip("#")
+    if bare != text and (not bare or bare[-1] in " \t"):  # "## Title ##" but not "C#"
+        text = bare.rstrip()
+    return text
+
+
+def _md_cells(line: str) -> list[str]:
+    s = line.strip()
+    if s.startswith("|"):
+        s = s[1:]
+    if s.endswith("|"):
+        s = s[:-1]
+    return [c.strip() for c in s.split("|")]
+
+
+def _md_table_at(lines: list[str], i: int) -> bool:
+    return (
+        i + 1 < len(lines) and "|" in lines[i] and "|" in lines[i + 1]
+        and all(_MD_SEP_CELL.match(c) for c in _md_cells(lines[i + 1]))
+    )
+
+
+def _md_block_start(lines: list[str], i: int) -> bool:
+    s = lines[i]
+    return bool(
+        _MD_HEADING.match(s) or _MD_RULE.match(s) or _MD_BULLET.match(s)
+        or _MD_NUMBER.match(s) or _MD_QUOTE.match(s) or _md_table_at(lines, i)
+    )
+
+
+def _md_render(src: str, depth: int = 0) -> str:
+    lines = src.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    out: list[str] = []
+    n = len(lines)
+    i = 0
+    while i < n:
+        line = lines[i]
+        if not line.strip():
+            i += 1
+            continue
+        m = _MD_HEADING.match(line)
+        if m:
+            lvl = len(m.group(1))
+            out.append(f"<h{lvl}>{_md_inline(_md_heading_text(m.group(2)))}</h{lvl}>")
+            i += 1
+            continue
+        if _MD_RULE.match(line):
+            out.append("<hr>")
+            i += 1
+            continue
+        if _md_table_at(lines, i):
+            head = _md_cells(line)
+            i += 2
+            rows: list[list[str]] = []
+            while i < n and lines[i].strip() and "|" in lines[i]:
+                rows.append(_md_cells(lines[i]))
+                i += 1
+            out.append(
+                '<div class="tbl"><table><thead><tr>'
+                + "".join(f"<th>{_md_inline(c)}</th>" for c in head)
+                + "</tr></thead><tbody>"
+                + "".join(
+                    "<tr>" + "".join(f"<td>{_md_inline(c)}</td>" for c in r) + "</tr>"
+                    for r in rows
+                )
+                + "</tbody></table></div>"
+            )
+            continue
+        if _MD_QUOTE.match(line):
+            inner: list[str] = []
+            while i < n and _MD_QUOTE.match(lines[i]):
+                inner.append(_MD_QUOTE.match(lines[i]).group(1))
+                i += 1
+            # Depth cap: a line of 1000 '>' must not become 1000 nested calls.
+            body = _md_render("\n".join(inner), depth + 1) if depth < 3 else (
+                "<p>" + _md_inline(" ".join(inner)) + "</p>"
+            )
+            out.append("<blockquote>" + body + "</blockquote>")
+            continue
+        pat = _MD_BULLET if _MD_BULLET.match(line) else (_MD_NUMBER if _MD_NUMBER.match(line) else None)
+        if pat is not None:
+            items: list[str] = []
+            while i < n:
+                mm = pat.match(lines[i])
+                if mm and not _MD_RULE.match(lines[i]):
+                    items.append(mm.group(1).strip())
+                elif lines[i].strip() and not _md_block_start(lines, i):
+                    items[-1] += " " + lines[i].strip()  # wrapped continuation of the item
+                else:
+                    break
+                i += 1
+            tag = "ul" if pat is _MD_BULLET else "ol"
+            out.append(f"<{tag}>" + "".join(f"<li>{_md_inline(t)}</li>" for t in items) + f"</{tag}>")
+            continue
+        para = [line.strip()]
+        i += 1
+        while i < n and lines[i].strip() and not _md_block_start(lines, i):
+            para.append(lines[i].strip())
+            i += 1
+        out.append("<p>" + _md_inline(" ".join(para)) + "</p>")
+    return "\n".join(out)
+
+
+_LEGAL_CSS = (
+    ":root{color-scheme:light dark;--bg:#fff;--fg:#1a1a1a;--muted:#555;--line:#d6d6d6;--link:#0b57d0;--code:#efefef}"
+    "@media (prefers-color-scheme:dark){:root{--bg:#121212;--fg:#ececec;--muted:#a3a3a3;--line:#383838;--link:#8ab4f8;--code:#242424}}"
+    "body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,-apple-system,'Segoe UI',sans-serif}"
+    "main{max-width:760px;margin:0 auto;padding:20px 16px 56px}"
+    "h1,h2,h3,h4,h5,h6{line-height:1.25;margin:1.4em 0 .5em}h1{font-size:1.6rem}h2{font-size:1.3rem}h3{font-size:1.1rem}"
+    "a{color:var(--link)}a:focus-visible{outline:2px solid var(--link);outline-offset:2px;border-radius:2px}"
+    "p,ul,ol,blockquote{margin:.7em 0}li{margin:.25em 0}"
+    "blockquote{padding:.1em 1em;border-left:3px solid var(--line);color:var(--muted)}"
+    "code{background:var(--code);padding:.1em .35em;border-radius:4px;font-size:.92em}"
+    "hr{border:0;border-top:1px solid var(--line);margin:1.6em 0}"
+    ".tbl{overflow-x:auto}table{border-collapse:collapse;width:100%}"
+    "th,td{border:1px solid var(--line);padding:.4em .6em;text-align:left;vertical-align:top}"
+    ".back,.ver{margin:.3em 0;color:var(--muted);font-size:.9rem}"
+    "nav.docs{margin-top:2.4em;padding-top:1em;border-top:1px solid var(--line);font-size:.92rem}"
+    "nav.docs a{margin-right:1.1em}"
+)
+
+
+def _legal_page(title: str, body_html: str, version: str) -> bytes:
+    nav = "".join(
+        f'<a href="/legal/{k}">{_html.escape(v)}</a>' for k, v in _LEGAL_DOCS.items()
+    )
+    return (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta name="color-scheme" content="light dark">'
+        f"<title>{_html.escape(title)} - AirGPT</title><style>{_LEGAL_CSS}</style></head>"
+        '<body><main><p class="back"><a href="/">&larr; Back to AirGPT</a></p>'
+        f'<p class="ver">Legal document version <strong>{_html.escape(version)}</strong></p>'
+        f"{body_html}"
+        f'<nav class="docs" aria-label="Legal documents">{nav}</nav></main></body></html>'
+    ).encode("utf-8")
+
+
+def _legal_consent_path() -> Path:
+    return DATA_DIR / "legal_consent.json"
+
+
+# One lock for the consent file. On Windows os.replace() fails with PermissionError when the
+# target is open or being replaced by another thread, so two concurrent accepts (or an accept
+# racing a status read) used to surface as intermittent 500s. Reads and writes in this
+# process now take turns; the retry in _legal_consent_write covers an outside process
+# (an indexer, a virus scanner) holding the file for a moment.
+_LEGAL_CONSENT_LOCK = threading.RLock()
+_LEGAL_REPLACE_TRIES = 5
+_LEGAL_REPLACE_WAIT = 0.02
+
+
+def _legal_consent_read() -> dict:
+    """The stored acceptance, or {} when there is none we can trust.
+
+    A missing, unreadable, corrupt or hand-edited file is "not accepted" - the dialog
+    shows again - never an error and never a free pass.
+    """
+    try:
+        with _LEGAL_CONSENT_LOCK:
+            for attempt in range(3):
+                try:
+                    raw = _legal_consent_path().read_text(encoding="utf-8")
+                    break
+                except PermissionError:  # an outside process has it open for a moment
+                    if attempt == 2:
+                        raise
+                    time.sleep(_LEGAL_REPLACE_WAIT)
+        rec = json.loads(raw)
+    except (OSError, ValueError, RecursionError):
+        return {}
+    if not isinstance(rec, dict) or rec.get("age_attested") is not True:
+        return {}
+    version, at = rec.get("version"), rec.get("accepted_at")
+    if not isinstance(version, str) or not version or not isinstance(at, str):
+        return {}
+    return {"version": version, "accepted_at": at}
+
+
+def _legal_consent_write(version: str) -> dict:
+    """Write the record atomically: temp file in the same folder, fsync, os.replace.
+
+    A crash or a full disk leaves the previous record (or none), never half of one.
+    Exactly three keys; no date of birth, name, email or IP.
+    """
+    rec = {
+        "version": version,
+        "accepted_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "age_attested": True,
+    }
+    final = _legal_consent_path()
+    with _LEGAL_CONSENT_LOCK:
+        final.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=str(final.parent), prefix=".legal_consent.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(rec, f)
+                f.flush()
+                os.fsync(f.fileno())
+            for attempt in range(_LEGAL_REPLACE_TRIES):
+                try:
+                    os.replace(tmp, final)
+                    break
+                except PermissionError:
+                    if attempt == _LEGAL_REPLACE_TRIES - 1:
+                        raise
+                    time.sleep(_LEGAL_REPLACE_WAIT)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+    return rec
+
+
+def _legal_status(is_host: bool) -> dict:
+    """`accepted` is true only when the stored version equals the current legal/VERSION."""
+    version = _legal_version()
+    rec = _legal_consent_read()
+    return {
+        "version": version,
+        "accepted": bool(rec) and rec["version"] == version,
+        "accepted_version": rec.get("version"),
+        "accepted_at": rec.get("accepted_at"),
+        "is_host": bool(is_host),
+    }
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "ClipDrop/5"
@@ -3654,7 +4049,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self._auth_ok(path):
             self._json(401, {"error": "auth required", "auth": True})
             return False
-        if _is_host_only_path(path, self.command) and not _is_host_request(self.headers, self.client_address[0]):
+        if (_is_host_only_path(path, self.command) or _is_host_only_write(self.command, path)) and not _is_host_request(self.headers, self.client_address[0]):
             self._json(403, {"error": "host only"})
             return False
         if not self._establish_ok(path):
@@ -3751,7 +4146,14 @@ class Handler(BaseHTTPRequestHandler):
     def _auth_ok(self, path: str) -> bool:
         if path in ("/", "/index.html", "/admin", "/admin.html", "/wasm_gate.js", "/manifest.json", "/api/probe", "/api/health", "/healthz", "/health", "/api/auth/status", "/api/establish") or path.startswith("/api/qr") or path.startswith("/OpenIDE/ui/") or path.startswith("/ui/"):
             return True
-        if path.startswith("/api/auth/"):
+        # LEGAL-01: the Terms, Privacy and Contact pages are public to read (a person
+        # must be able to read what they are agreeing to before they hold a token).
+        # Read-only on purpose, and _serve_legal answers every /legal/ path itself.
+        if path.startswith("/legal/") and self.command in ("GET", "HEAD"):
+            return True
+        # S1-02: _auth_ok stays open for /api/netie/* so the host-only prefix is the
+        # only guard. A tokenless guest is told "host only", not "auth required".
+        if path.startswith("/api/auth/") or path.startswith("/api/netie/"):
             return True
         direct = self.client_address[0]
         if _is_local_host(direct) and not _forwarded_client_ip(self.headers, direct):
@@ -4055,6 +4457,60 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if not fresh:
             self.wfile.write(payload)
+
+    def _serve_legal(self, path: str) -> None:
+        """GET /legal/terms | /legal/privacy | /legal/contact (public, read-only).
+
+        Always answers: nothing under /legal/ falls through to another route, because
+        _auth_ok let the request in without a token.
+        """
+        name = path[len("/legal/"):]
+        version = _legal_version()
+        label = _LEGAL_DOCS.get(name)
+        code, page = 404, None
+        if label:
+            text = _legal_read(f"{name}.md", _LEGAL_MAX_BYTES)
+            if text is not None:
+                body = _md_render(text) if text.strip() else "<p>This page is empty.</p>"
+                code, page = 200, _legal_page(label, body, version)
+            else:
+                msg = f"The {_html.escape(label)} document is not available on this AirGPT host."
+                page = _legal_page(f"{label} unavailable", f"<h1>Not available</h1><p>{msg}</p>", version)
+        else:
+            page = _legal_page("Not found", "<h1>Not found</h1><p>There is no such page.</p>", version)
+        try:
+            self._drain_request_body()
+            self.send_response(code)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(page)))
+            self.send_header(SECURITY_VERSION_HEADER, AIRGPT_SECURITY_VERSION)
+            self._cors()
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy", _LEGAL_CSP)
+            self.end_headers()
+            self.wfile.write(page)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+            return
+
+    def _handle_legal_accept(self) -> None:
+        """POST /api/legal/accept (host-only, enforced by the gate before this runs).
+
+        Body must be JSON with `age_ok: true`. Records the CURRENT legal/VERSION, the
+        time and the self-attested 18+ line, and nothing else.
+        """
+        try:
+            body = json.loads(self._body().decode("utf-8") or "{}")
+        except (ValueError, RecursionError):
+            return self._json(400, {"ok": False, "error": "invalid json"})
+        ok, why = _explicit_consent(body, "age_ok")
+        if not ok:
+            return self._json(400, {"ok": False, "error": "age_ok must be true", "detail": why[:200]})
+        try:
+            _legal_consent_write(_legal_version())
+        except OSError:
+            return self._json(500, {"ok": False, "error": "could not record acceptance"})
+        return self._json(200, {"ok": True, **_legal_status(True)})
 
     def _sse_begin(self) -> None:
         self._drain_request_body()
@@ -4885,6 +5341,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/establish":
             return self._handle_establish()
+        # LEGAL-01/02: answered before the device-register write below, so a public
+        # read of the Terms (or one status poll) leaves no database row behind.
+        # _gate already ran S1, auth, the host-only list, and the handshake.
+        if path.startswith("/legal/"):
+            return self._serve_legal(path)
+        if path == "/api/legal/status":
+            return self._json(200, _legal_status(_is_host_request(self.headers, self.client_address[0])))
         name = device_name_from_ua(ua, ip)
         # Skip SQLite write storm on hot poll + static paths
         if path not in ("/api/wait", "/api/probe", "/api/info", "/api/health", "/healthz", "/health", "/wasm_gate.js", "/manifest.json") and not path.startswith("/OpenIDE/ui/") and not path.startswith("/ui/"):
@@ -5244,7 +5707,12 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/auth/status":
             if app_auth:
-                return self._json(200, app_auth.status())
+                st = app_auth.status()
+                # Stays open so a phone can name the lock, but the host's email is
+                # the host's, not the guest's. Omit the key rather than blank it.
+                if not _is_host_request(self.headers, self.client_address[0]):
+                    st = {k: v for k, v in st.items() if k != "host_email"}
+                return self._json(200, st)
             return self._json(200, {"initialized": False, "needs_auth": False})
 
         if path == "/api/audit":
@@ -5647,6 +6115,20 @@ class Handler(BaseHTTPRequestHandler):
             p = db.FILES.parent / rel
             if not p.is_file():
                 p = DATA_DIR / rel
+            # S1-02: decide before the existence check so a guest cannot tell a
+            # present credential file (403) from an absent one (404).
+            if not _is_host_request(self.headers, self.client_address[0]):
+                try:
+                    real = p.resolve()
+                except OSError:
+                    real = p
+                if not _guest_may_read_data(real, data_root):
+                    try:
+                        if app_audit:
+                            app_audit.log("data_denied", ip=ip, detail=rel[:200], ok=False)
+                    except Exception:
+                        pass
+                    return self._json(403, {"error": "host only"})
             if not p.is_file():
                 return self._json(404, {"error": "missing"})
             # Containment guard: absolute / drive-relative names must not
@@ -5656,13 +6138,14 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, OSError):
                 return self._json(400, {"error": "bad path"})
             if not _is_host_request(self.headers, self.client_address[0]):
-                # Everyone else gets chat attachments only: a file some message points at,
-                # and for a share guest only a message in its own chat. Never the databases,
-                # token files, passcode hash, audit log or licence at the top of the folder.
+                # A share guest only gets a file some message in its own chat points at.
+                # A joined phone already passed _guest_may_read_data, so files/ and
+                # thumbs/ stay readable (S1-02). Credentials never reach this line.
                 gs = self._guest_scope(allow_query=True)
-                owners = _data_file_chats(inside)
-                if not owners or (gs and int(gs["session_id"]) not in owners):
-                    return self._json(404, {"error": "missing"})
+                if gs:
+                    owners = _data_file_chats(inside)
+                    if not owners or int(gs["session_id"]) not in owners:
+                        return self._json(404, {"error": "missing"})
             ctype, extra = _data_response_plan(p.name)
             return self._send_file(p, ctype, extra)
 
@@ -6650,6 +7133,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/establish":
             return self._handle_establish()
+
+        if path == "/api/legal/accept":  # host-only: _HOST_ONLY_WRITE_PATHS, gated above
+            return self._handle_legal_accept()
 
         if path == "/api/presence/typing":
             try:
@@ -9262,6 +9748,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_PATCH(self):
         path = urlparse(self.path).path
         ip = self._client_ip()
+        # Same gate as GET/POST/DELETE: S1, auth, host-only (including writes), handshake.
         if not self._gate(path):
             return
         raw = self._body() or b"{}"
