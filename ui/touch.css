@@ -2,7 +2,7 @@
 /* Touch screens (any width, tablets too). Buttons that sit in a row or a bar keep their small look:
    an invisible 44x44 layer (below) makes the tap area. A mouse keeps the compact sizes. */
 @media(pointer:coarse){
-  .composer #attachBtn{min-width:44px;min-height:44px}
+  /* The + control stays its pictured size. The 44px layer is with the other hit targets below. */
   /* The project tab above the message box reads its height from this one variable. */
   :root{--bump-height:44px}
   /* The AI switch keeps its small pill; the button around it is 44px and draws it. */
@@ -23,12 +23,14 @@
     .topbar .menu-btn,.topbar #settingsBtn,.topbar #bgTasksTopBtn,.chat-titlebar-actions .chat-share-btn,.chat-more-btn,
     .msg .meta button,.msg .cb-copy,.queue-chip button,.edit-chip button,
     .rag-back,.rag-tabs .btn,.rag-back-sessions,.hub-share-row .btn,#hubLockdownBtn,.openide-empty-ctas button,
-    .send-fail-acts .btn,#bgTasksPanel .bgFoot button,.ds-ico){position:relative}
+    .send-fail-acts .btn,#bgTasksPanel .bgFoot button,.ds-ico,
+    #attachBtn,.composer .attach-plus,.rag-cite-chip,.settings-check){position:relative}
   #sideToggleTop::after,#modelBtn::after,#thinkBtn::after,#micBtn::after,.cprefs-btn::after,.plens-meter::after,
   .topbar .menu-btn::after,.topbar #settingsBtn::after,.topbar #bgTasksTopBtn::after,.chat-titlebar-actions .chat-share-btn::after,.chat-more-btn::after,
   .msg .meta button::after,.msg .cb-copy::after,.queue-chip button::after,.edit-chip button::after,
   .rag-back::after,.rag-tabs .btn::after,.rag-back-sessions::after,.hub-share-row .btn::after,#hubLockdownBtn::after,.openide-empty-ctas button::after,
-  .send-fail-acts .btn::after,#bgTasksPanel .bgFoot button::after,.ds-ico::after{
+  .send-fail-acts .btn::after,#bgTasksPanel .bgFoot button::after,.ds-ico::after,
+  #attachBtn::after,.composer .attach-plus::after,.rag-cite-chip::after,.settings-check::after{
     content:"";position:absolute;left:50%;top:50%;right:auto;bottom:auto;width:max(100%,44px);height:max(100%,44px);transform:translate(-50%,-50%);
   }
   /* The waiting-message x and the edit Cancel were 36px boxes: small again, same tap area. */
@@ -101,7 +103,12 @@
   .nav-chats-row .icon-btn{flex:0 0 44px;width:44px;height:44px}
   .nav-chats-row .icon-btn::after{content:none}
   .side-collapse-btn{overflow:visible}
-  .side-collapse-btn::after{content:"";position:absolute;top:0;bottom:0;left:0;right:-28px}
+  /* 18px wide, 56px tall. A 44px layer centred on it covers the whole tap box
+     and does not change the pictured tab. */
+  .side-collapse-btn::after{
+    content:"";position:absolute;left:50%;top:50%;right:auto;bottom:auto;
+    width:44px;height:44px;transform:translate(-50%,-50%);
+  }
 }
 
 /* Round 3b sweep: controls on the knowledge-space, Cortex and OpenIDE pages that measured 20 to 36px on a touch screen. */
@@ -147,8 +154,10 @@ body.theme-light .msg-jump-node-btn{border-color:rgba(0,0,0,.55)}
 @media(pointer:fine){.msg .meta button{min-height:24px;box-sizing:border-box}}
 @media(pointer:coarse) and (min-width:761px){.openide-hdr-actions .btn,.openide-view-toggle button,#openideIdeBtn{min-height:44px;box-sizing:border-box}}
 
-/* Round 3b verifier: the edge tab's wider tap layer covered the OpenIDE Folder button on a tablet. */
-body.openide-mode .side-collapse-btn::after{right:0}
+/* The centred 44px layer reaches 13px past the tab, not the 28px that covered the OpenIDE Folder button. */
+body.openide-mode .side-collapse-btn::after{
+  left:50%;right:auto;top:50%;bottom:auto;width:44px;height:44px;transform:translate(-50%,-50%);
+}
 /* Round 3b verifier: small grey labels measured 3.3 to 4.4:1 on the dark and glass themes. */
 body:not(.theme-light) .side-section-hdr,body:not(.theme-light) .side-section-hdr small,
 body:not(.theme-light) .rag-ask-hint,body:not(.theme-light) .rag-ask-hint+*{color:#a8a8a8;opacity:1}

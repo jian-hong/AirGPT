@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import os
 import secrets
@@ -320,6 +321,9 @@ _session_shares: dict[str, dict] = {}
 SESSION_SHARE_TTL = 86400 * 7  # 7 days
 
 
+_shares_lock = threading.RLock()
+
+
 def _load_session_shares() -> None:
     global _session_shares
     if not SESSION_SHARES_FILE.is_file():
@@ -337,8 +341,13 @@ def _load_session_shares() -> None:
 
 
 def _save_session_shares() -> None:
-    SESSION_SHARES_FILE.parent.mkdir(parents=True, exist_ok=True)
-    SESSION_SHARES_FILE.write_text(json.dumps(_session_shares), encoding="utf-8")
+    # Same atomic replace the token file uses. A reader sees the old list or the
+    # new one, never a half-written share file.
+    with _shares_lock:
+        SESSION_SHARES_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = SESSION_SHARES_FILE.with_name(SESSION_SHARES_FILE.name + ".tmp")
+        tmp.write_text(json.dumps(_session_shares), encoding="utf-8")
+        _swap(tmp, SESSION_SHARES_FILE)
 
 
 _load_session_shares()
@@ -361,13 +370,17 @@ def token_session_acl(token: str | None) -> dict | None:
         raise ValueError("damaged share scope")
     level = entry.get("access_level") or entry.get("acl", "view")
     acl = entry.get("acl") or _level_to_acl(level)
-    return {
+    out = {
         "session_id": int(entry.get("session_id") or 0),
         "acl": acl,
         "access_level": level,
         "ai_mode": entry.get("ai_mode", "host" if level == "use_host_ai" else "own" if level == "use_own_ai" else ""),
         "limited": bool(entry.get("limited") or level == "limited"),
     }
+    project = str(entry.get("project_key") or "").strip()
+    if project:
+        out["project_key"] = project
+    return out
 
 
 # --- Hub access levels ---
@@ -392,6 +405,9 @@ def _acl_to_level(acl: str) -> str:
     return "read_write"
 
 
+_join_lock = threading.RLock()
+
+
 def _load_join_codes() -> dict:
     if not JOIN_CODES_FILE.is_file():
         return {}
@@ -404,8 +420,12 @@ def _load_join_codes() -> dict:
 
 
 def _save_join_codes(codes: dict) -> None:
-    JOIN_CODES_FILE.parent.mkdir(parents=True, exist_ok=True)
-    JOIN_CODES_FILE.write_text(json.dumps(codes, indent=2), encoding="utf-8")
+    # Same atomic replace the token file uses.
+    with _join_lock:
+        JOIN_CODES_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = JOIN_CODES_FILE.with_name(JOIN_CODES_FILE.name + ".tmp")
+        tmp.write_text(json.dumps(codes, indent=2), encoding="utf-8")
+        _swap(tmp, JOIN_CODES_FILE)
 
 
 def issue_join_code(
@@ -423,16 +443,17 @@ def issue_join_code(
         if not host_token or not verify_token(host_token):
             return {"ok": False, "error": "host auth required"}
     code = secrets.token_hex(3).upper()  # 6-char hex
-    codes = _load_join_codes()
-    while code in codes:
-        code = secrets.token_hex(3).upper()
-    exp = time.time() + JOIN_CODE_TTL
-    codes[code] = {
-        "access_level": level,
-        "exp": exp,
-        "created_at": time.time(),
-    }
-    _save_join_codes(codes)
+    with _join_lock:
+        codes = _load_join_codes()
+        while code in codes:
+            code = secrets.token_hex(3).upper()
+        exp = time.time() + JOIN_CODE_TTL
+        codes[code] = {
+            "access_level": level,
+            "exp": exp,
+            "created_at": time.time(),
+        }
+        _save_join_codes(codes)
     return {"ok": True, "code": code, "access_level": level, "expires_at": exp}
 
 
@@ -458,14 +479,72 @@ def redeem_join_code(code: str) -> dict:
     }
 
 
-def _set_token_meta(token: str, meta: dict) -> None:
+_meta_lock = threading.RLock()
+
+
+def _canon_ip(ip: str) -> str:
+    ip = (ip or "").strip()
+    if not ip:
+        return ""
     try:
-        data = json.loads(TOKEN_META_FILE.read_text(encoding="utf-8")) if TOKEN_META_FILE.is_file() else {}
+        return str(ipaddress.ip_address(ip))
+    except ValueError:
+        return ip
+
+
+def _read_token_meta() -> dict:
+    if not TOKEN_META_FILE.is_file():
+        return {}
+    try:
+        data = json.loads(TOKEN_META_FILE.read_text(encoding="utf-8"))
     except Exception:
-        data = {}
-    data[token] = {**meta, "exp": time.time() + TOKEN_TTL}
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_token_meta(data: dict) -> None:
     TOKEN_META_FILE.parent.mkdir(parents=True, exist_ok=True)
-    TOKEN_META_FILE.write_text(json.dumps(data), encoding="utf-8")
+    tmp = TOKEN_META_FILE.with_name(TOKEN_META_FILE.name + ".tmp")
+    tmp.write_text(json.dumps(data), encoding="utf-8")
+    _swap(tmp, TOKEN_META_FILE)
+
+
+def _set_token_meta(token: str, meta: dict) -> None:
+    with _meta_lock:
+        data = _read_token_meta()
+        data[token] = {**meta, "exp": time.time() + TOKEN_TTL}
+        _write_token_meta(data)
+
+
+def bind_device_token(ip: str, token: str) -> None:
+    """Remember which phone holds this login token, so removing it can revoke now."""
+    ip = _canon_ip(ip)
+    token = (token or "").strip()
+    if not ip or not token:
+        return
+    with _meta_lock:
+        data = _read_token_meta()
+        entry = data.get(token)
+        entry = dict(entry) if isinstance(entry, dict) else {}
+        entry["device_ip"] = ip
+        entry.setdefault("exp", time.time() + TOKEN_TTL)
+        data[token] = entry
+        _write_token_meta(data)
+
+
+def revoke_device_tokens(ip: str) -> dict:
+    """Drop every login token bound to this device. They stop now, not after 30 days."""
+    ip = _canon_ip(ip)
+    if not ip:
+        return {"ok": False, "error": "ip required", "revoked": 0}
+    with _meta_lock:
+        data = _read_token_meta()
+        toks = [t for t, e in data.items() if isinstance(e, dict) and str(e.get("device_ip") or "") == ip]
+    n = 0
+    for tok in toks:
+        revoke_token(str(tok))
+        n += 1
+    return {"ok": True, "revoked": n}
 
 
 def token_meta(token: str | None) -> dict | None:
@@ -497,13 +576,14 @@ def revoke_token(token: str) -> dict:
             _update_acl_map(lambda acl_map: acl_map.pop(token, None))
         except Exception:
             pass
-    if TOKEN_META_FILE.is_file():
-        try:
-            data = json.loads(TOKEN_META_FILE.read_text(encoding="utf-8"))
-            data.pop(token, None)
-            TOKEN_META_FILE.write_text(json.dumps(data), encoding="utf-8")
-        except Exception:
-            pass
+    try:
+        with _meta_lock:
+            data = _read_token_meta()
+            if token in data:
+                data.pop(token, None)
+                _write_token_meta(data)
+    except Exception:
+        pass
     return {"ok": True, "revoked": True}
 
 
@@ -530,14 +610,15 @@ def issue_session_share(
             return {"ok": False, "error": "host auth required to share"}
     tok = secrets.token_urlsafe(20)
     exp = time.time() + SESSION_SHARE_TTL
-    _session_shares[tok] = {
-        "session_id": int(session_id),
-        "acl": acl,
-        "access_level": level,
-        "exp": exp,
-        "created_at": time.time(),
-    }
-    _save_session_shares()
+    with _shares_lock:
+        _session_shares[tok] = {
+            "session_id": int(session_id),
+            "acl": acl,
+            "access_level": level,
+            "exp": exp,
+            "created_at": time.time(),
+        }
+        _save_session_shares()
     return {
         "ok": True,
         "share_token": tok,
@@ -551,15 +632,20 @@ def issue_session_share(
 def redeem_session_share(share_token: str) -> dict:
     """One-time redeem of a session share → workspace token + scoped ACL."""
     share_token = (share_token or "").strip()
-    _load_session_shares()
-    entry = _session_shares.get(share_token)
-    if not entry or float(entry.get("exp", 0)) <= time.time():
-        _session_shares.pop(share_token, None)
-        _save_session_shares()
+    with _shares_lock:
+        _load_session_shares()
+        entry = _session_shares.get(share_token)
+        if not entry or float(entry.get("exp", 0)) <= time.time():
+            _session_shares.pop(share_token, None)
+            _save_session_shares()
+            entry = None
+        else:
+            entry = dict(entry)
+    if not entry:
         return {"ok": False, "error": "Share link expired — ask host for a fresh QR"}
     # Keep reusable for TTL (multi-device), but still issue a guest token
     tok = _issue_token()
-    # Bind ACL to guest token
+    # Bind ACL to guest token. share_token lets the host withdraw this guest too.
     _bind_scope(tok, {
         "session_id": int(entry["session_id"]),
         "acl": entry.get("acl", "view"),
@@ -569,6 +655,7 @@ def redeem_session_share(share_token: str) -> dict:
         ),
         "limited": entry.get("access_level") == "limited",
         "exp": time.time() + TOKEN_TTL,
+        "share_token": share_token,
     })
     _set_token_meta(tok, {
         "access_level": entry.get("access_level", _acl_to_level(entry.get("acl", "view"))),
@@ -609,8 +696,11 @@ def _load_project_shares() -> None:
 
 
 def _save_project_shares() -> None:
-    PROJECT_SHARES_FILE.parent.mkdir(parents=True, exist_ok=True)
-    PROJECT_SHARES_FILE.write_text(json.dumps(_project_shares), encoding="utf-8")
+    with _shares_lock:
+        PROJECT_SHARES_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = PROJECT_SHARES_FILE.with_name(PROJECT_SHARES_FILE.name + ".tmp")
+        tmp.write_text(json.dumps(_project_shares), encoding="utf-8")
+        _swap(tmp, PROJECT_SHARES_FILE)
 
 
 _load_project_shares()
@@ -637,14 +727,15 @@ def issue_project_share(
             return {"ok": False, "error": "host auth required to share"}
     tok = secrets.token_urlsafe(20)
     exp = time.time() + PROJECT_SHARE_TTL
-    _project_shares[tok] = {
-        "project_key": key,
-        "acl": view_acl,
-        "access_level": level,
-        "exp": exp,
-        "created_at": time.time(),
-    }
-    _save_project_shares()
+    with _shares_lock:
+        _project_shares[tok] = {
+            "project_key": key,
+            "acl": view_acl,
+            "access_level": level,
+            "exp": exp,
+            "created_at": time.time(),
+        }
+        _save_project_shares()
     return {
         "ok": True,
         "share_token": tok,
@@ -659,11 +750,16 @@ def issue_project_share(
 def redeem_project_share(share_token: str) -> dict:
     """Redeem a project share → workspace token with project-scoped ACL."""
     share_token = (share_token or "").strip()
-    _load_project_shares()
-    entry = _project_shares.get(share_token)
-    if not entry or float(entry.get("exp", 0)) <= time.time():
-        _project_shares.pop(share_token, None)
-        _save_project_shares()
+    with _shares_lock:
+        _load_project_shares()
+        entry = _project_shares.get(share_token)
+        if not entry or float(entry.get("exp", 0)) <= time.time():
+            _project_shares.pop(share_token, None)
+            _save_project_shares()
+            entry = None
+        else:
+            entry = dict(entry)
+    if not entry:
         return {"ok": False, "error": "Share link expired — ask host for a fresh QR"}
     tok = _issue_token()
     level = entry.get("access_level", "read_only")
@@ -676,6 +772,7 @@ def redeem_project_share(share_token: str) -> dict:
         ),
         "limited": level == "limited",
         "exp": time.time() + TOKEN_TTL,
+        "share_token": share_token,
     })
     _set_token_meta(tok, {
         "access_level": level,
@@ -691,3 +788,38 @@ def redeem_project_share(share_token: str) -> dict:
         "acl": entry.get("acl", "view"),
         "access_level": level,
     }
+
+
+def withdraw_share(share_token: str) -> dict:
+    """Host pulls a chat or project share link before its 7 days run out.
+
+    The link cannot be redeemed again, and guests who already opened it lose
+    that token immediately.
+    """
+    share_token = (share_token or "").strip()
+    if not share_token:
+        return {"ok": False, "error": "share token required"}
+    removed = False
+    with _shares_lock:
+        _load_session_shares()
+        if share_token in _session_shares:
+            _session_shares.pop(share_token, None)
+            _save_session_shares()
+            removed = True
+        _load_project_shares()
+        if share_token in _project_shares:
+            _project_shares.pop(share_token, None)
+            _save_project_shares()
+            removed = True
+    revoked = 0
+    try:
+        acl = _read_acl_map()
+    except Exception:
+        acl = {}
+    for tok, entry in list(acl.items()):
+        if isinstance(entry, dict) and str(entry.get("share_token") or "") == share_token:
+            revoke_token(str(tok))
+            revoked += 1
+    if not removed and not revoked:
+        return {"ok": False, "error": "Share link not found"}
+    return {"ok": True, "withdrawn": True, "revoked": revoked}

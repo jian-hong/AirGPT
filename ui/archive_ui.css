@@ -1,0 +1,29 @@
+/* Archived chats, join requests, and the notes that stay honest. */
+.parking-archive {
+  margin: 8px 10px 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--line, rgba(255,255,255,.12));
+  border-radius: 10px;
+  font-size: 12px;
+}
+.parking-archive h3 { margin: 10px 0 4px; font-size: 13px; }
+.parking-archive h3:first-child { margin-top: 0; }
+.parking-archive p { margin: 0 0 6px; line-height: 1.4; color: var(--muted, #93a0b8); }
+.parking-archive .pa-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+  margin: 4px 0;
+}
+.parking-archive .pa-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.parking-archive button { font: inherit; cursor: pointer; }
+.chart-intent {
+  margin: 8px 10px 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--line, rgba(255,255,255,.12));
+  border-radius: 10px;
+  font-size: 12px;
+}
+.chart-intent h3 { margin: 0 0 6px; font-size: 13px; }
+#chartIntentBtn { margin: 8px 10px; }

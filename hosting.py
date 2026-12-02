@@ -218,17 +218,24 @@ def usage_summary(limit: int = 80) -> dict:
 
 
 def usage_csv(limit: int = 500) -> str:
+    def cell(value) -> str:
+        # A cell that starts with one of these is a formula in a spreadsheet.
+        s = str(value).replace(",", " ").replace("\r", " ").replace("\n", " ")
+        if s[:1] in "=+-@":
+            s = "'" + s
+        return s
+
     summary = usage_summary(limit)
     lines = ["date,type,model,tokens,cost"]
     for e in summary.get("events") or []:
         lines.append(
             ",".join(
                 [
-                    str(e.get("ts") or e.get("date") or ""),
-                    str(e.get("type") or ""),
-                    str(e.get("model") or "").replace(",", " "),
-                    str(int(e.get("tokens") or 0)),
-                    str(float(e.get("cost") or 0)),
+                    cell(e.get("ts") or e.get("date") or ""),
+                    cell(e.get("type") or ""),
+                    cell(e.get("model") or ""),
+                    cell(int(e.get("tokens") or 0)),
+                    cell(float(e.get("cost") or 0)),
                 ]
             )
         )

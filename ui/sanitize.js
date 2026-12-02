@@ -59,6 +59,47 @@
     return doc.body.innerHTML;
   }
 
-  root.AirSanitize={clean:clean};
+  // Mermaid draws labels and themeCSS after clean() has run. A url() there makes the
+  // browser fetch. Fragment urls (url(#id)) stay so arrow markers still resolve.
+  // Model HTML keeps going through clean(), which does not allow a style attribute.
+  // KaTeX is put back by the page after clean(), on its own nonce path.
+  function externalRef(open){
+    var bad=false;
+    var re=/(?:xlink:href|href|src)\s*=\s*(['"])([\s\S]*?)\1/gi;
+    var unq=/(?:xlink:href|href|src)\s*=\s*([^\s'">]+)/gi;
+    var m;
+    while((m=re.exec(open))){if(m[2].replace(/^\s+|\s+$/g,'').charAt(0)!=='#')bad=true;}
+    while((m=unq.exec(open))){if(m[1].charAt(0)!=='#')bad=true;}
+    return bad;
+  }
+  function cleanMermaidSvg(svg){
+    var s=String(svg==null?'':svg);
+    s=s.replace(/<(image|img|use|feimage)\b([^>]*)>(?:[\s\S]*?<\/\1>)?/gi,function(all,tag,attrs){
+      return externalRef('<'+tag+attrs+'>')?'':all;
+    });
+    s=s.replace(/url\s*\(\s*([^)]*)\)/gi,function(all,inner){
+      var v=String(inner).replace(/^\s+|\s+$/g,'').replace(/^['"]|['"]$/g,'');
+      return v.charAt(0)==='#'?all:'none';
+    });
+    s=s.replace(/@import\b[^;]*;?/gi,'').replace(/image-set\s*\([^)]*\)/gi,'none');
+    return s;
+  }
+  function installMermaidFetchGuard(){
+    if(typeof Element==='undefined')return;
+    var desc=Object.getOwnPropertyDescriptor(Element.prototype,'innerHTML');
+    if(!desc||!desc.set||!desc.configurable||desc.set._airMermaid)return;
+    function set(value){
+      var next=value;
+      try{
+        if(this&&this.classList&&this.classList.contains('mermaid'))next=cleanMermaidSvg(value);
+      }catch(e){}
+      return desc.set.call(this,next);
+    }
+    set._airMermaid=true;
+    Object.defineProperty(Element.prototype,'innerHTML',{configurable:true,enumerable:desc.enumerable,get:desc.get,set:set});
+  }
+  installMermaidFetchGuard();
+
+  root.AirSanitize={clean:clean,cleanMermaidSvg:cleanMermaidSvg};
   if(typeof module!=='undefined'&&module.exports)module.exports=root.AirSanitize;
 })(typeof window!=='undefined'?window:this);

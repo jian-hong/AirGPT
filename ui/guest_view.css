@@ -1,0 +1,12 @@
+/* A share guest does not get the owner's controls. The server refuses them too.
+   A view link has no composer. A post link can still send in its own chat. */
+html.share-view .composer,
+html.share-guest #chatShareBtn,
+html.share-guest #mShare,
+html.share-guest [data-act="share"],
+html.share-guest [data-act="rename"],
+html.share-guest .msg-fork,
+html.share-guest [data-snip],
+html.share-guest .pal-item[data-guest-hide] {
+  display: none !important;
+}

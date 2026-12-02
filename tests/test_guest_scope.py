@@ -304,8 +304,7 @@ class ShareGuestTests(GuestScopeBase):
         try:
             for tok in (self.view, self.post):
                 st, out = self.req("GET", "/api/snippets", tok)
-                self.assertEqual(st, 200)
-                self.assertEqual(out.get("items"), [])
+                self.assertEqual(st, 403, out)
                 self.assertNotIn("PRIVATE-PROMPT-BODY", json.dumps(out))
             st, out = self.req("GET", "/api/snippets", self.joined)
             self.assertIn("PRIVATE-PROMPT-BODY", json.dumps(out))  # the owner's own phone still sees them
@@ -611,6 +610,216 @@ class ShareGuestTests(GuestScopeBase):
         for path in ("/api/sessions/%d" % self.sid_b, "/api/messages"):
             st, _ = self.req("DELETE", path, self.post)
             self.assertEqual(st, 403, path)
+
+    def test_joined_phone_keeps_p14_routes_and_a_share_guest_does_not(self):
+        # P14 stays off the host-only list. A passcode phone may call them.
+        # A share guest is refused on every one.
+        for prefix in ("/api/apps", "/api/marketplace", "/api/hosting/engine", "/api/memory",
+                       "/api/video", "/api/research", "/api/mode", "/api/keyvault", "/api/hub"):
+            for host_prefix in clipdrop._HOST_ONLY_PREFIXES:
+                self.assertFalse(
+                    prefix == host_prefix or prefix.startswith(host_prefix),
+                    "%s must not be host-only" % prefix,
+                )
+        calls = [
+            ("POST", "/api/apps/start", {"id": "no-such-app"}),
+            ("POST", "/api/apps/stop", {"id": "no-such-app"}),
+            ("POST", "/api/apps/open", {"id": "no-such-app"}),
+            ("POST", "/api/marketplace/install", {"id": "no-such-item"}),
+            ("POST", "/api/marketplace/serve", {"id": "no-such-item"}),
+            ("POST", "/api/hosting/engine/add", {"id": "no-such-engine"}),
+            ("POST", "/api/hosting/engine/remove", {"id": "no-such-engine"}),
+            ("POST", "/api/memory/add", {"title": "phone note", "body": "kept"}),
+            ("POST", "/api/video/generate", {}),
+            ("GET", "/api/research/runs", None),
+            ("POST", "/api/mode", {"mode": "not-a-real-mode"}),
+            ("GET", "/api/keyvault", None),
+            ("GET", "/api/hub", None),
+        ]
+        for method, path, body in calls:
+            st, out = self.req(method, path, self.joined, body)
+            self.assertNotEqual(st, 403, (path, st, out))
+            for tok in (self.view, self.post):
+                st, out = self.req(method, path, tok, body)
+                self.assertEqual(st, 403, (path, st, out))
+        st, out = self.req("POST", "/api/sessions/%d/share" % self.sid_a, self.joined, {"acl": "view"})
+        self.assertEqual(st, 200, out)
+        self.assertTrue(out.get("share_token"))
+
+    def test_share_guest_cannot_fork_a_chat(self):
+        mid = db.get_messages(session_id=self.sid_a)[0]["id"]
+        body = {"session_id": self.sid_a, "upto_message_id": mid}
+        for tok in (self.view, self.post):
+            st, out = self.req("POST", "/api/sessions/fork", tok, body)
+            self.assertEqual(st, 403, out)
+        st, out = self.req("POST", "/api/sessions/fork", self.joined, body)
+        self.assertEqual(st, 200, out)
+        if isinstance(out, dict) and (out.get("session") or {}).get("id"):
+            db.delete_session(int(out["session"]["id"]))
+
+    def test_project_share_shows_only_that_projects_chats(self):
+        pa = db.create_project_under_category("Lane Project A", "general")
+        pb = db.create_project_under_category("Lane Project B", "finance")
+        a1 = db.create_session("A one", category="general")["id"]
+        a2 = db.create_session("A two", category="general")["id"]
+        b1 = db.create_session("B secret", category="finance")["id"]
+        loose = db.create_session("Loose general", category="general")["id"]
+        db.update_session_meta(a1, project_id=pa["id"])
+        db.update_session_meta(a2, project_id=pa["id"])
+        db.update_session_meta(b1, project_id=pb["id"])
+        db.add_message(device_ip="1.1.1.1", device_name="d", text="PROJECT-A-ONE", source="chat", session_id=a1)
+        db.add_message(device_ip="1.1.1.1", device_name="d", text="PROJECT-A-TWO", source="chat", session_id=a2)
+        db.add_message(device_ip="1.1.1.1", device_name="d", text="PROJECT-B-SECRET", source="chat", session_id=b1)
+        db.add_message(device_ip="1.1.1.1", device_name="d", text="LOOSE-GENERAL", source="chat", session_id=loose)
+        zero = db.add_message(device_ip="1.1.1.1", device_name="d", text="CHAT-ZERO-SECRET", source="chat", session_id=0)
+        try:
+            share = auth.issue_project_share(str(pa["id"]), acl="read_only", host_verified=True)
+            tok = auth.redeem_project_share(share["share_token"])["token"]
+            st, out = self.req("GET", "/api/sessions", tok)
+            self.assertEqual(st, 200, out)
+            self.assertEqual({s["id"] for s in out["sessions"]}, {a1, a2})
+            st, out = self.req("GET", "/api/messages?session_id=%d&full=1" % a1, tok)
+            self.assertIn("PROJECT-A-ONE", json.dumps(out))
+            st, out = self.req("GET", "/api/messages?session_id=%d" % b1, tok)
+            self.assertNotIn("PROJECT-B-SECRET", json.dumps(out))
+            st, hist = self.req("GET", "/api/history", tok)
+            blob = json.dumps(hist)
+            self.assertEqual(st, 200)
+            self.assertIn("PROJECT-A-ONE", blob)
+            self.assertIn("PROJECT-A-TWO", blob)
+            self.assertNotIn("PROJECT-B-SECRET", blob)
+            self.assertNotIn("LOOSE-GENERAL", blob)
+            self.assertNotIn("CHAT-ZERO-SECRET", blob)
+            self.assertNotIn(SECRET_B, blob)
+            st, found = self.req("GET", "/api/search?q=PROJECT", tok)
+            blob = json.dumps(found)
+            self.assertIn("PROJECT-A-ONE", blob)
+            self.assertNotIn("PROJECT-B-SECRET", blob)
+        finally:
+            for sid in (a1, a2, b1, loose):
+                db.delete_session(sid)
+            if zero and zero.get("id"):
+                db.delete_message(zero["id"])
+
+    def test_empty_project_share_shows_nothing(self):
+        empty = db.create_project_under_category("Empty Lane Project", "ml")
+        other = db.create_session("Other ml", category="ml")["id"]
+        db.add_message(device_ip="1.1.1.1", device_name="d", text="OTHER-ML-CHAT", source="chat", session_id=other)
+        zero = db.add_message(device_ip="1.1.1.1", device_name="d", text="CHAT-ZERO-SECRET", source="chat", session_id=0)
+        try:
+            share = auth.issue_project_share(empty["slug"], host_verified=True)
+            self.assertTrue(share.get("ok"), share)
+            tok = auth.redeem_project_share(share["share_token"])["token"]
+            st, out = self.req("GET", "/api/sessions", tok)
+            self.assertEqual((st, out.get("sessions")), (200, []))
+            st, hist = self.req("GET", "/api/history", tok)
+            blob = json.dumps(hist)
+            self.assertEqual(st, 200)
+            self.assertNotIn("OTHER-ML-CHAT", blob)
+            self.assertNotIn("CHAT-ZERO-SECRET", blob)
+            self.assertNotIn("A-TEXT-visible", blob)
+            self.assertNotIn(SECRET_B, blob)
+            st, out = self.req("GET", "/api/messages?session_id=%d" % self.sid_a, tok)
+            self.assertNotIn("A-TEXT-visible", json.dumps(out))
+            st, out = self.req("GET", "/api/messages?session_id=0", tok)
+            self.assertNotIn("CHAT-ZERO-SECRET", json.dumps(out))
+        finally:
+            db.delete_session(other)
+            if zero and zero.get("id"):
+                db.delete_message(zero["id"])
+
+    def test_category_share_shows_that_category_only(self):
+        fin = db.create_session("Finance loose", category="finance")["id"]
+        gen = db.create_session("General loose", category="general")["id"]
+        db.add_message(device_ip="1.1.1.1", device_name="d", text="FINANCE-LOOSE", source="chat", session_id=fin)
+        db.add_message(device_ip="1.1.1.1", device_name="d", text="GENERAL-LOOSE", source="chat", session_id=gen)
+        try:
+            share = auth.issue_project_share("finance", host_verified=True)
+            tok = auth.redeem_project_share(share["share_token"])["token"]
+            st, out = self.req("GET", "/api/sessions", tok)
+            self.assertEqual(st, 200, out)
+            ids = {s["id"] for s in out["sessions"]}
+            self.assertIn(fin, ids)
+            self.assertNotIn(gen, ids)
+            self.assertNotIn(self.sid_a, ids)
+            st, hist = self.req("GET", "/api/history", tok)
+            blob = json.dumps(hist)
+            self.assertIn("FINANCE-LOOSE", blob)
+            self.assertNotIn("GENERAL-LOOSE", blob)
+            self.assertNotIn(SECRET_B, blob)
+        finally:
+            db.delete_session(fin)
+            db.delete_session(gen)
+
+    def test_removing_a_device_revokes_its_token_now(self):
+        phone = "9.4.4.4"
+        st, out = self.req("POST", "/api/auth/join", None, {"passcode": "abcd1"},
+                           headers={"CF-Connecting-IP": phone})
+        self.assertEqual(st, 200, out)
+        self.assertTrue(out.get("ok"), out)
+        tok = out["token"]
+        self.assertTrue(auth.verify_token(tok))
+        st, _ = self.req("GET", "/api/sessions", tok, headers={"CF-Connecting-IP": phone})
+        self.assertEqual(st, 200)
+        st, kick = self.req("POST", "/api/hub/peers/%s/kick" % phone, self.host_tok, {}, remote=False)
+        self.assertEqual(st, 200, kick)
+        self.assertGreaterEqual(int(kick.get("tokens_revoked") or 0), 1)
+        self.assertFalse(auth.verify_token(tok))
+        st, _ = self.req("GET", "/api/sessions", tok, headers={"CF-Connecting-IP": phone}, nonce=False)
+        self.assertEqual(st, 401)
+        st, _ = self.req("GET", "/api/sessions", self.joined)
+        self.assertEqual(st, 200)
+
+    def test_host_can_withdraw_a_share_link_before_it_expires(self):
+        st, minted = self.req("POST", "/api/sessions/%d/share" % self.sid_a, self.host_tok,
+                              {"acl": "view"}, remote=False)
+        self.assertEqual(st, 200, minted)
+        share = minted["share_token"]
+        st, redeemed = self.req("POST", "/api/auth/qr-redeem", None, {"qr_token": share})
+        self.assertTrue(redeemed.get("ok"), redeemed)
+        tok = redeemed["token"]
+        st, _ = self.req("GET", "/api/sessions", tok)
+        self.assertEqual(st, 200)
+        st, _ = self.req("POST", "/api/shares/withdraw", self.joined, {"share_token": share})
+        self.assertEqual(st, 403)
+        st, _ = self.req("POST", "/api/shares/withdraw", self.view, {"share_token": share})
+        self.assertEqual(st, 403)
+        st, out = self.req("POST", "/api/shares/withdraw", self.host_tok, {"share_token": share}, remote=False)
+        self.assertEqual(st, 200, out)
+        self.assertTrue(out.get("withdrawn"))
+        st, again = self.req("POST", "/api/auth/qr-redeem", None, {"qr_token": share})
+        self.assertFalse(again.get("ok"), again)
+        self.assertFalse(auth.verify_token(tok))
+        st, _ = self.req("GET", "/api/sessions", tok, nonce=False)
+        self.assertEqual(st, 401)
+        proj = auth.issue_project_share("withdraw-me", host_verified=True)
+        st, out = self.req("POST", "/api/shares/withdraw", self.host_tok,
+                           {"share_token": proj["share_token"]}, remote=False)
+        self.assertEqual(st, 200, out)
+        self.assertFalse(auth.redeem_project_share(proj["share_token"]).get("ok"))
+
+    def test_share_and_join_code_files_use_the_token_swap(self):
+        real, calls = os.replace, []
+
+        def busy(src, dst):
+            calls.append(os.path.basename(str(dst)))
+            if len(calls) <= 2:
+                raise PermissionError(5, "Access is denied")
+            return real(src, dst)
+
+        auth.os.replace = busy
+        try:
+            made = auth.issue_session_share(self.sid_a, acl="view", host_verified=True)
+            code = auth.issue_join_code(host_verified=True)
+            proj = auth.issue_project_share("swap-project", host_verified=True)
+        finally:
+            auth.os.replace = real
+        self.assertTrue(made.get("ok"), made)
+        self.assertTrue(code.get("ok"), code)
+        self.assertTrue(proj.get("ok"), proj)
+        self.assertGreaterEqual(calls.count("session_shares.json"), 3)
+        self.assertIn("join_codes.json", calls)
+        self.assertIn("project_shares.json", calls)
 
 
 class LockedStateTests(GuestScopeBase):

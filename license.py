@@ -116,7 +116,11 @@ def activate_license(key: str, email: str = "") -> dict:
     if len(key) < 8:
         return {"ok": False, "error": "invalid license key"}
     online = _verify_online(key, email)
-    if online is not None and not online.get("ok"):
+    # None means no AIRGPT_API_BASE (or the check returned no verdict).
+    # Do not mark Business from the key shape alone.
+    if online is None:
+        return {"ok": False, "error": "no_licence_server"}
+    if not online.get("ok"):
         return {"ok": False, "error": online.get("error", "license rejected by server")}
     data = ensure_trial()
     data["subscribed"] = True

@@ -2019,13 +2019,17 @@ def _try_hybrid_sql_lane(space_id: int, query: str, prev_prov: dict | None = Non
 
             # A short follow-up ("and for South?") repeats the last calculation with
             # what it changes; typed alone it has no column and would fall to passages.
-            carried = sheet_sql.carry_followup(query, (prev_prov or {}).get("carry"), by_sheet) or ""
-            hit = sheet_sql.answer_filter_aggregate(carried or query, by_sheet) if carried else None
-            if hit and hit.get("abstained"):
-                hit = None  # the carried question did not work out: ask it as typed
+            # "and the second?" reads the last ranking already on that provenance.
+            hit = sheet_sql.ranking_followup(query, prev_prov if isinstance(prev_prov, dict) else None)
+            carried = ""
             if not hit:
-                carried = ""
-                hit = sheet_sql.answer_filter_aggregate(query, by_sheet)
+                carried = sheet_sql.carry_followup(query, (prev_prov or {}).get("carry"), by_sheet) or ""
+                hit = sheet_sql.answer_filter_aggregate(carried or query, by_sheet) if carried else None
+                if hit and hit.get("abstained"):
+                    hit = None  # the carried question did not work out: ask it as typed
+                if not hit:
+                    carried = ""
+                    hit = sheet_sql.answer_filter_aggregate(query, by_sheet)
         except Exception:
             hit = None
         if hit:
@@ -2123,6 +2127,22 @@ def saved_provenance(done: dict) -> dict | None:
                       for x in chain["steps"][:20] if isinstance(x, dict)],
         }
     return prov or None
+
+
+def _retrieval_score_value(hits: list[dict] | None) -> float | None:
+    """The leading hit's retrieval score, when the retriever computed one.
+
+    This is that score. It is not a calibrated probability, and it is not filled
+    in when no hit carries a score.
+    """
+    for h in hits or []:
+        if not isinstance(h, dict):
+            continue
+        raw = h.get("score")
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            continue
+        return float(raw)
+    return None
 
 
 FOLLOWUP_NOT_CALCULATED = "This follow-up was answered from the passages, not calculated."
@@ -2729,6 +2749,10 @@ def _answer_events(
                     "text": f"After refine: goal distance {assessment.distance:.0%} · {assessment.verdict}",
                 }
 
+    # Taken from the hits the retriever already scored. Not invented, and not a
+    # probability: abstaining below does not turn a missing score into zero.
+    _retrieval_score = _retrieval_score_value(hits)
+
     # An unsupported verdict must not arrive wearing eight citations.
     #
     # Asking "what is netie ai" of a space holding only JEPA pages scored every chunk
@@ -2819,6 +2843,7 @@ def _answer_events(
             "context": context,
             "template_id": result.get("template_id"),
             "depth": result.get("depth") or depth,
+            **({"retrieval_score": _retrieval_score} if _retrieval_score is not None else {}),
             "reasoning": _retrieval_chain(
                 query,
                 depth=result.get("depth") or depth,
@@ -2934,6 +2959,7 @@ def _answer_events(
         "context": context,
         "template_id": result.get("template_id"),
         "depth": result.get("depth") or depth,
+        **({"retrieval_score": _retrieval_score} if _retrieval_score is not None else {}),
         "reasoning": _retrieval_chain(
             query,
             depth=result.get("depth") or depth,
@@ -3037,4 +3063,10 @@ def answer(
         # ran no SQL and should not imply that it did.
         "sql": done.get("sql") or "",
         "provenance": done.get("provenance") or {},
+        **(
+            {"retrieval_score": float(done["retrieval_score"])}
+            if isinstance(done.get("retrieval_score"), (int, float))
+            and not isinstance(done.get("retrieval_score"), bool)
+            else {}
+        ),
     }

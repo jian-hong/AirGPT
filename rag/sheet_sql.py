@@ -173,6 +173,9 @@ class Plan:
     named_sheets: list[str] = field(default_factory=list)
     # "total amount in RM": only the cells written in this currency (a group key of _CUR_GROUPS).
     currency: str = ""
+    # ("multiplied"|"divided", n) for "multiplied by 2". Applied to the figure after
+    # the aggregate. None when the question does not ask for that.
+    scale: tuple[str, float] | None = None
 
     def _where(self) -> str:
         parts = [f.sql() for f in self.filters] + [t.sql() for t in self.text_filters]
@@ -1032,6 +1035,125 @@ def _drop_aggregate_word_mentions(q: str, kept: list[tuple[int, int, str]]) -> l
     return out
 
 
+# "in the Payroll sheet", "from the Ghost tab", "on the Q1 worksheet".
+_ASKED_SHEET = re.compile(
+    r"\b(?:on|in|from|of)\s+(?:the\s+)?(?P<name>[A-Za-z][\w-]*(?:\s+[A-Za-z][\w-]*){0,3})"
+    r"\s+(?:sheet|tab|worksheet)\b"
+    r"|\bthe\s+(?P<name2>[A-Za-z][\w-]*(?:\s+[A-Za-z][\w-]*){0,3})\s+(?:sheet|tab|worksheet)\b",
+    re.I,
+)
+# These words sit in front of "sheet" without naming a tab ("the first sheet",
+# "the hidden sheet"). A workbook that really has a tab of that name is still
+# selected later by the sheet matcher. This list only stops a false "missing".
+_NOT_A_SHEET_NAME = {
+    "this", "that", "same", "each", "every", "another", "other", "one", "any",
+    "first", "last", "next", "previous", "only", "whole", "entire", "current",
+    "active", "hidden", "visible", "open", "given", "following", "main", "full",
+}
+
+
+def _missing_named_sheet(question: str, frames: dict[tuple[str, str], Any]) -> str:
+    """A sheet or tab the question names that none of the workbooks actually have.
+
+    One check: the longest trailing words of the name are a real sheet, or the name
+    is missing. A missing name must not fall through to the only file.
+    """
+    known = {_norm(sheet) for (_wb, sheet) in frames}
+    for m in _ASKED_SHEET.finditer(question or ""):
+        raw = " ".join((m.group("name") or m.group("name2") or "").split())
+        if not raw or raw.casefold() in _NOT_A_SHEET_NAME:
+            continue
+        words = raw.split()
+        if any(_norm(" ".join(words[i:])) in known for i in range(len(words))):
+            continue
+        return raw
+    return ""
+
+
+_SMALL_WORDS = {
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+    "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12,
+}
+# Only this shape. A second factor, or a number past twelve, is not applied.
+_FACTOR = re.compile(
+    r"\b(?P<op>multiplied|divided)\s+by\s+"
+    r"(?P<num>\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b",
+    re.I,
+)
+_SMALL_FACTOR_MAX = 12
+
+
+def _small_factor(question: str) -> tuple[str, float] | None:
+    """("multiplied"|"divided", n) when the question scales one aggregate by a small n."""
+    found = list(_FACTOR.finditer(question or ""))
+    if len(found) != 1:
+        return None
+    raw = found[0].group("num").lower()
+    n = float(_SMALL_WORDS[raw]) if raw in _SMALL_WORDS else float(raw)
+    if not (0 < n <= _SMALL_FACTOR_MAX):
+        return None
+    return found[0].group("op").lower(), n
+
+
+def _factor_words(factor: tuple[str, float] | None) -> str:
+    if not factor:
+        return ""
+    op, n = factor
+    shown = str(int(n)) if float(n).is_integer() else str(n)
+    return f"{op} the result by {shown}"
+
+
+_BY_WHEN = re.compile(
+    r"(?<![\w])by\s+(?:the\s+)?(?P<body>"
+    r"\d{4}-\d{1,2}-\d{1,2}"
+    rf"|{_MON}\s+\d{{1,2}}(?:st|nd|rd|th)?,?\s+\d{{4}}"
+    rf"|\d{{1,2}}(?:st|nd|rd|th)?\s+{_MON},?\s+\d{{4}}"
+    r"|\d{1,2}[/.]\d{1,2}[/.]\d{4}"
+    r"|(?:19|20)\d{2}"
+    r")\b",
+    re.I,
+)
+
+
+def _by_deadline(question: str) -> tuple[int, int, int, str] | None:
+    """(ordinal, start, end, phrase) for "by <date>". A bare year is the end of that year.
+
+    "by" means on or before. An ambiguous slash date (03/04/2024) is not guessed.
+    """
+    m = _BY_WHEN.search(question or "")
+    if not m:
+        return None
+    body = m.group("body").strip()
+    if re.fullmatch(r"(?:19|20)\d{2}", body):
+        ordinal = _ordinal(int(body), 12, 31)
+    else:
+        ordinal, kind = _date_cell(body)
+        if ordinal is None or kind == "amb":
+            return None
+    if ordinal is None:
+        return None
+    return ordinal, m.start("body"), m.end("body"), body
+
+
+def _deadline_column(question: str, df: Any) -> str:
+    """The date column "by <date>" filters: the one named, or the only date column."""
+    if df is None or getattr(df, "empty", True):
+        return ""
+    dates = [str(c) for c in df.columns if _date_like(df[c])]
+    named = [c for c in dates if _mentions(question, c)]
+    if len(named) == 1:
+        return named[0]
+    if len(dates) == 1:
+        return dates[0]
+    return ""
+
+
+def _deadline_somewhere(question: str, frames: dict[tuple[str, str], Any]) -> bool:
+    if _by_deadline(question) is None:
+        return False
+    return any(_deadline_column(question, df) for df in frames.values())
+
+
 def plan_query(
     question: str,
     frames: dict[tuple[str, str], Any],
@@ -1053,6 +1175,22 @@ def plan_query(
         return None
 
     rows = parse_row_range(q)
+
+    # A sheet the question names and the workbook does not have. Say so here, before
+    # a later sheet is chosen just because it is the only one.
+    missing_sheet = _missing_named_sheet(q, frames)
+    if missing_sheet:
+        (_wb0, _sh0) = next(iter(frames))
+        return Plan(
+            agg=_agg_anywhere(q) or "SUM", metric="", sheet=_sh0, workbook=_wb0,
+            refuse=(
+                f'There is no sheet named "{missing_sheet}". That sheet is missing, '
+                "so I did not answer from another sheet."
+            ),
+        )
+
+    factor = _small_factor(q)
+    deadline_live = _deadline_somewhere(q, frames)
 
     # Resolve column mentions once, across all sheets, so the longest name wins
     # globally rather than within whichever sheet happens to be iterated first.
@@ -1141,6 +1279,10 @@ def plan_query(
             continue
         if named_set and sheet_name not in named_set:
             continue
+        # "by 15 March 2024" belongs on the sheet that has the date column. Another
+        # sheet must not answer the same total with the date dropped.
+        if deadline_live and not _deadline_column(q, df):
+            continue
         own = {str(c) for c in df.columns}
         # The question filters on a column this table does not have (it lives in another
         # file): this table cannot honour the condition, so it must not answer without it.
@@ -1212,8 +1354,23 @@ def plan_query(
                     ):
                         metric_agg, count_read_as_total = "SUM", name
 
+        # "by 15 March 2024" / "by 2024-06-01": on or before, on the date column.
+        # The date token is not also a text value, and it is not left as noise.
+        deadline_note = ""
+        span_for_values = value_spans
+        deadline = _by_deadline(q)
+        if deadline is not None:
+            ordinal, b0, b1, phrase = deadline
+            dcol = _deadline_column(q, df)
+            if dcol and not any(getattr(f, "is_date", False) and f.column == dcol for f in filters):
+                filters.append(Filter(column=dcol, op="<=", value=float(ordinal), is_date=True))
+                span_for_values = list(value_spans) + [(b0, b1, "")]
+                import datetime as _dt
+                iso = _dt.date.fromordinal(int(ordinal)).isoformat()
+                deadline_note = f'read "by {phrase}" as {dcol} on or before {iso}'
+
         # Words in the question that are values in a text column ("North", "Widget").
-        text_filters, ambiguous_values = _find_text_filters(q, df, value_spans, set())
+        text_filters, ambiguous_values = _find_text_filters(q, df, span_for_values, set())
         text_filters = _bind_stated_values(q, df, kept, text_filters, filters, metric, metric_agg)
 
         # "by region" / "which region has the highest ...": a group-by on a text column.
@@ -1276,6 +1433,11 @@ def plan_query(
         # "revenue by region" names the number without an aggregate word. Taking the
         # numeric column the question names is the reading; the sum is announced.
         assumed: list[str] = []
+        if deadline_note:
+            assumed.append(deadline_note)
+        factor_note = _factor_words(factor)
+        if factor_note:
+            assumed.append(factor_note)
         if count_read_as_total and metric == count_read_as_total and metric_agg == "SUM":
             assumed.append(f"read \u201chow many {metric}\u201d as the total of the {metric} column")
         if metric is None and group_by:
@@ -1395,6 +1557,7 @@ def plan_query(
             ambiguous=ambiguous_values,
             ambiguous_kind="value" if ambiguous_values else "column",
             named_sheets=sorted(named_set) if len(named_set) > 1 else [],
+            scale=factor,
         )
         if collect is not None:
             collect.append(cand)
@@ -1605,6 +1768,14 @@ def run_plan(plan: Plan, df: Any) -> dict | None:
     }
 
 
+def _scale(plan: Plan, value: float) -> float:
+    """The aggregate, times or divided by the small factor the question asked for."""
+    if not plan.scale:
+        return float(value)
+    op, n = plan.scale
+    return float(value) * n if op == "multiplied" else float(value) / n
+
+
 def _round(value: float) -> str:
     if float(value).is_integer():
         return str(int(value))
@@ -1664,6 +1835,15 @@ def _answer_single(plan: Plan, frames: dict[tuple[str, str], Any]) -> dict | Non
             "abstained": True,
             "linked": linked,
         }
+
+    if plan.scale:
+        result = dict(result)
+        if result.get("per_column"):
+            result["per_column"] = [
+                {**c, "value": _scale(plan, c["value"])} for c in result["per_column"]
+            ]
+        elif result.get("value") is not None:
+            result["value"] = _scale(plan, result["value"])
 
     label = {"AVG": "average", "SUM": "total", "COUNT": "count", "MAX": "maximum", "MIN": "minimum"}[plan.agg]
     where = _where_words(plan)
@@ -1856,7 +2036,7 @@ def _answer_multi(plan: Plan, sibs: list[tuple[Plan, bool]], frames: dict) -> di
     for e in entries:
         who = f"{e['sheet']} ({e['workbook']})"
         if e.get("ok"):
-            lines.append(f"- {who}: {_round(e['value'])} ({_fmt_rows(e)}){_skipped_note(e)}")
+            lines.append(f"- {who}: {_round(_scale(plan, e['value']))} ({_fmt_rows(e)}){_skipped_note(e)}")
         elif e.get("none"):
             lines.append(f"- {who}: no rows match ({e['rows_total']:,} rows in the sheet)")
         else:
@@ -1887,11 +2067,11 @@ def _answer_multi(plan: Plan, sibs: list[tuple[Plan, bool]], frames: dict) -> di
                 if len(use) == 1:
                     lines.append(
                         f"These {len(oks)} hold the same rows, so they are counted once: "
-                        f"{_round(combined)} ({used:,} of {tot:,} rows)."
+                        f"{_round(_scale(plan, combined))} ({used:,} of {tot:,} rows)."
                     )
                 else:
                     word = "Both sheets" if len(use) == 2 else f"All {len(use)} sheets"
-                    lines.append(f"{word} together: {_round(combined)} ({used:,} of {tot:,} rows).")
+                    lines.append(f"{word} together: {_round(_scale(plan, combined))} ({used:,} of {tot:,} rows).")
                     if dups:
                         lines.append(f"{dups} sheet{'s hold' if dups > 1 else ' holds'} the same rows as another and {'were' if dups > 1 else 'was'} counted once.")
         else:
@@ -1905,10 +2085,11 @@ def _answer_multi(plan: Plan, sibs: list[tuple[Plan, bool]], frames: dict) -> di
     rows_matched = sum(e["rows_matched"] for e in oks)
     rows_total = sum(e["rows_total"] for e in entries)
     first = oks[0] if oks else entries[0]
+    raw_value = combined if combined is not None else (oks[0]["value"] if len(oks) == 1 else None)
+    shown_value = None if raw_value is None else round(_scale(plan, raw_value), 4)
     return {
         "answer": answer,
-        "value": round(combined if combined is not None else (oks[0]["value"] if len(oks) == 1 else None), 4)
-        if (combined is not None or len(oks) == 1) else None,
+        "value": shown_value,
         "sql": sql,
         "sheet": ", ".join(e["sheet"] for e in entries),
         "workbook": first["workbook"],
@@ -1921,7 +2102,8 @@ def _answer_multi(plan: Plan, sibs: list[tuple[Plan, bool]], frames: dict) -> di
         "carry": {**_carry(plan), "sheet": ""},
         "sheets": [
             {"workbook": e["workbook"], "sheet": e["sheet"],
-             "value": round(e["value"], 4) if e.get("value") is not None else None, "rows_matched": e["rows_matched"],
+             "value": None if e.get("value") is None else round(_scale(plan, e["value"]), 4),
+             "rows_matched": e["rows_matched"],
              "rows_total": e["rows_total"], "values_used": e.get("values_used"),
              "sql": e.get("sql")}
             for e in entries
@@ -1981,7 +2163,7 @@ def _answer_group(plan: Plan, sibs: list[tuple[Plan, bool]], frames: dict) -> di
         }
     order = grouped.sort_values(ascending=(plan.rank == "asc"), kind="stable")
     # A group with no name in its cell is a group all the same: "(blank)", not an empty label.
-    table = [(first_label.get(k, k) or "(blank)", float(v)) for k, v in order.items()]
+    table = [(first_label.get(k, k) or "(blank)", _scale(plan, float(v))) for k, v in order.items()]
     if not plan.rank:
         table.sort(key=lambda kv: kv[0].casefold())
     shown_rows = "; ".join(f"{k}: {_round(v)}" for k, v in table[:25])
@@ -2022,7 +2204,12 @@ def _answer_group(plan: Plan, sibs: list[tuple[Plan, bool]], frames: dict) -> di
         "groups": [{"group": k, "value": round(v, 4)} for k, v in table[:50]],
         # What a follow-up ("and for South?") repeats: the group, the measure and, for a
         # ranking, its direction (top one, highest or lowest).
-        "carry": {**_carry(plan), "group_by": gname, **({"rank": plan.rank} if plan.rank else {})},
+        "carry": {
+            **_carry(plan), "group_by": gname,
+            **({"rank": plan.rank} if plan.rank else {}),
+            # The ordered places, so "and the second?" can read this ranking back.
+            **({"ranking": [{"group": k, "value": round(v, 4)} for k, v in table[:50]]} if plan.rank else {}),
+        },
         "assumed": plan.assumed,
         "sheets": sheets,
         "linked": {"sheet": plan.sheet, "workbook": plan.workbook, "metric": plan.metric,
@@ -2087,7 +2274,12 @@ _TIME_BY = re.compile(
 
 
 def _ignored_time_by(question: str, frames: dict[tuple[str, str], Any]) -> str:
-    """"by next week" / "by Monday" / "by 2024" when no sheet, column or cell holds that word."""
+    """"by next week" / "by Monday" / "by 2024" when no sheet, column or cell holds that word.
+
+    A "by <date>" that a date column can take is a filter, not an ignored phrase.
+    """
+    if _deadline_somewhere(question, frames):
+        return ""
     for m in _TIME_BY.finditer(question or ""):
         phrase = m.group(1)
         words = {w.casefold() for w in re.findall(r"[^\W_]+", phrase)} - {"the", "of", "end"}
@@ -2366,3 +2558,56 @@ def carry_followup(question: str, prev: dict | None, frames: dict[tuple[str, str
     if parts:
         out += " where " + " and ".join(parts)
     return out
+
+
+_SECOND_ASK = re.compile(
+    r"^(?:and\s+|also\s+|what\s+about\s+|how\s+about\s+|now\s+|then\s+)?"
+    r"(?:the\s+)?second(?:\s+one)?\s*\??$",
+    re.I,
+)
+
+
+def ranking_followup(question: str, prev: dict | None) -> dict | None:
+    """"and the second?" after a ranking: the next place in that ranking.
+
+    `prev` is the previous answer's provenance, or its carry. The ordered places
+    travel on the carry the ask path already keeps. Nothing new is stored.
+    """
+    if not isinstance(prev, dict) or not _SECOND_ASK.match((question or "").strip()):
+        return None
+    carry = prev.get("carry") if isinstance(prev.get("carry"), dict) else prev
+    if not isinstance(carry, dict):
+        return None
+    rank = str(carry.get("rank") or prev.get("rank") or "")
+    if rank not in ("desc", "asc"):
+        return None
+    rows = carry.get("ranking") or prev.get("groups")
+    if not isinstance(rows, list) or not rows:
+        return None
+    place = "highest" if rank == "desc" else "lowest"
+    sheet = str(carry.get("sheet") or prev.get("sheet") or "")
+    workbook = str(carry.get("workbook") or prev.get("workbook") or "")
+    kept = {
+        "sheet": sheet,
+        "workbook": workbook,
+        "groups": rows,
+        "group_by": carry.get("group_by") or prev.get("group_by") or "",
+        "carry": {**carry, "ranking": rows, "rank": rank},
+        "abstained": False,
+    }
+    if len(rows) < 2 or not isinstance(rows[1], dict):
+        return {
+            **kept,
+            "answer": "There is no second place in that ranking.",
+            "value": None,
+            "abstained": True,
+            "abstain_reason": "the ranking has no second place",
+        }
+    name = str(rows[1].get("group") or "")
+    value = rows[1].get("value")
+    shown = _round(float(value)) if isinstance(value, (int, float)) and not isinstance(value, bool) else ""
+    return {
+        **kept,
+        "answer": f"{name} is the second {place}: {shown}. I used the previous ranking.",
+        "value": value,
+    }

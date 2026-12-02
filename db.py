@@ -821,6 +821,28 @@ def get_session(session_id: int) -> dict | None:
     return dict(row) if row else None
 
 
+def session_scope_rows() -> list[dict]:
+    """id, project_id and category for live chats.
+
+    A project-share check runs on ordinary requests. It needs these three
+    columns only, not a message preview and not an orphan prune.
+    """
+    with _lock, _connect() as conn:
+        rows = conn.execute(
+            "SELECT id, project_id, category FROM chat_sessions "
+            "WHERE COALESCE(archived,0)=0"
+        ).fetchall()
+    out = []
+    for r in rows:
+        row = dict(r)
+        out.append({
+            "id": int(row.get("id") or 0),
+            "project_id": int(row.get("project_id") or 0),
+            "category": str(row.get("category") or ""),
+        })
+    return out
+
+
 def list_sessions(limit: int = 50, offset: int = 0) -> list[dict]:
     try:
         prune_empty_orphan_sessions()

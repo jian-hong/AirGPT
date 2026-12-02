@@ -11,6 +11,7 @@
 (function(){
   'use strict';
   var msgActions=[];
+  var boots=[];
   window.AirUI={
     /* fn(m, isAi) returns the HTML for one button in a message's meta row, or ''.
        `m` is the message row from the server (id, kind, source, text, session_id). */
@@ -28,6 +29,14 @@
        only keeps the page from offering what the server will refuse. */
     shareAcl:function(){
       try{return (typeof info!=='undefined'&&info&&info.share_acl)||''}catch(e){return ''}
+    },
+    /* Modules loaded after the page register here. The page calls runBoot once
+       auth and bootApp have finished. */
+    addBoot:function(fn){if(typeof fn==='function')boots.push(fn)},
+    runBoot:function(){
+      for(var i=0;i<boots.length;i++){
+        try{boots[i]()}catch(e){console.warn('[AirUI] boot hook failed',e)}
+      }
     }
   };
 })();

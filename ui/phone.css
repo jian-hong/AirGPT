@@ -78,8 +78,16 @@
   /* Any open sheet hides it, not a list of the sheets that existed when this was
      written: it sat on the Edit button in the saved-prompts sheet. Every add-on
      sheet is a dialog with aria-modal that takes .open; the command box opens on its root. */
-  /* OpenIDE on a phone: the button covered the end of the app chip row (openfree:20128) and, at 320px, the page body. */
-  body.openide-mode #bugReportBtn{display:none!important}
+  /* OpenIDE on a phone: show the report button in the lower corner. The workspace
+     keeps a strip under its own content so the button does not sit on the composer
+     (the composer is the pane above that strip). */
+  body.openide-mode #bugReportBtn{
+    display:grid;top:auto!important;bottom:8px!important;left:auto!important;right:12px!important;
+  }
+  /* Agents: the tools pane is the bottom row, so the button sits in that pane, not on the composer. */
+  body.openide-mode .openide-shell.openide-view-agents .openide-workspace{padding-bottom:56px;box-sizing:border-box}
+  /* Editor: the chat pane is the bottom row. The padding is the strip the button sits in. */
+  body.openide-mode .openide-shell.openide-view-editor .openide-composer{padding-bottom:56px;box-sizing:border-box}
   body:has(.side.open) #bugReportBtn,body:has(.modal.open) #bugReportBtn,body:has(.plus-menu.open) #bugReportBtn,
   body:has([aria-modal="true"].open) #bugReportBtn,body:has(.pal-root.open) #bugReportBtn{display:none}
 }
@@ -214,6 +222,9 @@
   .msg[id^="msg-"]>.bub>.msg-author{grid-column:1/-1;order:0}
   .msg[id^="msg-"]>.bub>.body{grid-column:1/-1;order:1;min-width:0}
   .msg[id^="msg-"]>.bub>.meta>button{order:2}
+  /* The layers control is in the top bar and in the chat menu. Keep the menu one.
+     The AI switch and the logo stay. */
+  .topbar #bgTasksTopBtn{display:none!important}
   .msg .meta button.msg-copy,.msg .meta button.msg-reply,.msg .meta button.msg-lens,.msg .meta button.msg-fork,.msg .meta button.msg-regen,.msg .meta button.msg-edit,.msg .meta button.msg-retry{
     box-sizing:border-box;position:relative;width:44px;height:44px;padding:0;margin:0;border:0;border-radius:6px;
     font-size:0;line-height:0;color:var(--muted);background:transparent;align-items:center;justify-content:center;
@@ -247,5 +258,17 @@
   .msg.me[id^="msg-"]>.bub>.meta>button{order:3}
   /* The reply jump bar has no room beside the text on a phone, and over it hides code and words. */
   .msg-jump-bar{display:none!important}
+}
+
+/* The knowledge-space title was one letter and an ellipsis at 320px. Let it wrap. */
+@media(max-width:320px){
+  .rag-space-head{flex-wrap:wrap;align-items:flex-start}
+  .rag-space-title{
+    flex:1 1 100%;
+    white-space:normal;
+    overflow:visible;
+    text-overflow:clip;
+    overflow-wrap:anywhere;
+  }
 }
 

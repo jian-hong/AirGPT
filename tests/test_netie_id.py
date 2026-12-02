@@ -68,7 +68,13 @@ class LicenseNetieBridgeTests(unittest.TestCase):
         self.addCleanup(lambda: setattr(netie_id, "ACCOUNT_FILE", self._orig_acc))
 
     def test_activate_links_netie_account(self):
-        r = self.license.activate_license("TEST-KEY-ABCDEFGH", "biz@netie.ai")
+        # An 8-character key no longer activates when no licence server answers.
+        with mock.patch.object(
+            self.license,
+            "_verify_online",
+            return_value={"ok": True, "features": ["dashboard"]},
+        ):
+            r = self.license.activate_license("TEST-KEY-ABCDEFGH", "biz@netie.ai")
         self.assertTrue(r.get("ok"))
         st = self.netie_id.status()
         self.assertEqual(st["email"], "biz@netie.ai")

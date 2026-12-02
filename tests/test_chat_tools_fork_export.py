@@ -231,13 +231,13 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(self._req("GET", f"/api/sessions/export?session_id={self.sid}&format=pdf")[0], 400)
         self.assertEqual(self._req("POST", "/api/sessions/fork", {"session_id": "x"})[0], 400)
 
-    def test_view_only_guest_cannot_fork_but_can_export_own_chat(self):
+    def test_view_only_guest_cannot_fork_or_export(self):  # share guests do not export
         self._guest("view")
         count = len(db.list_sessions(500))
         code, j = self._fork(self.sid, self.m[0]["id"])
         self.assertEqual(code, 403)
         self.assertEqual(len(db.list_sessions(500)), count)
-        self.assertEqual(self._req("GET", f"/api/sessions/export?session_id={self.sid}&format=md")[0], 200)
+        self.assertEqual(self._req("GET", f"/api/sessions/export?session_id={self.sid}&format=md")[0], 403)
 
     def test_scoped_guest_touches_only_its_own_chat(self):
         # A fork is a new chat in the host's list that the guest's link cannot open, so a

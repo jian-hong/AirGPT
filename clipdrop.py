@@ -128,6 +128,61 @@ AI_RATE_LIMIT_SEC = 60
 MAX_ARMED_SKILLS = 3
 _online_cache: dict = {"ok": True, "ts": 0.0}
 _auth_fails: dict[str, list[float]] = {}
+# One bucket per client address. The lockout itself stays 20 failures inside 5 minutes.
+# The cap only limits how many addresses are remembered, so a flood of new addresses
+# cannot grow this table without bound. A bucket that has already locked out is kept.
+_AUTH_FAIL_WINDOW = 300
+_AUTH_FAIL_LIMIT = 20
+_AUTH_FAIL_MAX_BUCKETS = 1024
+_AUTH_FAIL_OVERFLOW = "\x00"
+
+
+def _auth_fail_prune(now: float) -> None:
+    for key in list(_auth_fails):
+        live = [t for t in _auth_fails[key] if now - t < _AUTH_FAIL_WINDOW]
+        if live:
+            _auth_fails[key] = live
+        else:
+            del _auth_fails[key]
+
+
+def _auth_fail_evict(now: float) -> None:
+    """Make one free slot. Never drop an address that is already locked out."""
+    _auth_fail_prune(now)
+    while len(_auth_fails) >= _AUTH_FAIL_MAX_BUCKETS:
+        unlocked = [k for k, ts in _auth_fails.items() if len(ts) < _AUTH_FAIL_LIMIT]
+        if not unlocked:
+            return
+        unlocked.sort(key=lambda k: (len(_auth_fails[k]), min(_auth_fails[k])))
+        del _auth_fails[unlocked[0]]
+
+
+def _auth_fail_live(key: str, now: float) -> list[float]:
+    live = [t for t in _auth_fails.get(key, ()) if now - t < _AUTH_FAIL_WINDOW]
+    if key in _auth_fails:
+        if live:
+            _auth_fails[key] = live
+        else:
+            del _auth_fails[key]
+    return live
+
+
+def _auth_fail_add(key: str, now: float | None = None) -> int:
+    """Record one failure. Returns how many live failures that bucket now holds."""
+    now = time.time() if now is None else now
+    if key not in _auth_fails:
+        _auth_fail_evict(now)
+        if len(_auth_fails) >= _AUTH_FAIL_MAX_BUCKETS:
+            key = _AUTH_FAIL_OVERFLOW
+    live = [t for t in _auth_fails.get(key, ()) if now - t < _AUTH_FAIL_WINDOW]
+    live.append(now)
+    _auth_fails[key] = live
+    return len(live)
+
+
+def _auth_fail_blocked(key: str, now: float | None = None) -> bool:
+    now = time.time() if now is None else now
+    return len(_auth_fail_live(key, now)) >= _AUTH_FAIL_LIMIT
 _qr_session_token = ""
 _network_epoch = 0
 NET_STATE_FILE = DATA_DIR / "network.json"
@@ -652,6 +707,37 @@ def _attachment_files(ids, allowed_sessions) -> list[dict]:
 # Running chat streams by id, so the Stop button can reach the one it started.
 _chat_streams: dict[str, dict] = {}
 _chat_streams_lock = threading.Lock()
+# One generation per chat. A second plain send waits. An edit does not.
+_chat_gen_guard = threading.Lock()
+_chat_gen_locks: dict[int, threading.Lock] = {}
+_pending_plain_sends: dict[int, list] = {}
+
+
+def _chat_generation_lock(session_id: int) -> threading.Lock:
+    with _chat_gen_guard:
+        lk = _chat_gen_locks.get(session_id)
+        if lk is None:
+            lk = threading.Lock()
+            _chat_gen_locks[session_id] = lk
+        return lk
+
+
+def _wait_plain_turn(session_id: int, payload: dict) -> threading.Lock:
+    """Store a plain send and take the chat lock when the current generation ends.
+
+    The payload is a new question (replace_msg_id is 0). It must not run beside the
+    generation already in this chat, and it must not be applied as an edit of it.
+    """
+    payload = dict(payload)
+    payload["_token"] = uuid.uuid4().hex
+    lk = _chat_generation_lock(session_id)
+    with _chat_gen_guard:
+        _pending_plain_sends.setdefault(session_id, []).append(payload)
+    lk.acquire()
+    with _chat_gen_guard:
+        q = _pending_plain_sends.get(session_id) or []
+        _pending_plain_sends[session_id] = [p for p in q if p.get("_token") != payload["_token"]]
+    return lk
 
 
 def _generating_sessions(only: int | None = None) -> dict[int, float]:
@@ -725,6 +811,30 @@ def _left_out_note(left_out, allowed_sessions, sent=()) -> str:
     if not names:
         return ""
     return "Only 12 files can go with one question. These were left out: " + ", ".join(names) + ".\n\n"
+
+
+def _drop_failed_edit_files(session_id: int, question_id: int, request_ids) -> None:
+    """A failed edit must not leave the file it just attached.
+
+    That row sits after the old answer, so a reload no longer offers Edit and
+    Try again on the old question. Files the old question already had stay.
+    """
+    if not (session_id and question_id):
+        return
+    old = set(_turn_file_ids(session_id, question_id))
+    changed = False
+    for fid in _clean_attach_ids(request_ids, None):
+        if fid in old:
+            continue
+        row = db.get_message(fid)
+        if not row or row.get("kind") != "file":
+            continue
+        if int(row.get("session_id") or 0) != int(session_id):
+            continue
+        db.delete_message(fid)
+        changed = True
+    if changed:
+        bump_sync()
 
 
 def _turn_file_ids(session_id: int, user_msg_id: int) -> list[int]:
@@ -1249,6 +1359,29 @@ def _app_state_payload(q) -> dict:
 # no-passcode state. The host machine (127.0.0.1 or its own LAN IP) always passes
 # via _is_local_host(); remote OpenIDE would need a distinct capability token (a
 # later phase), not the guest chat token.
+# P14: a phone that joined with the passcode keeps apps, marketplace, hosting
+# engines, memory writes, video, research, mode, the key vault, share-link
+# minting and the Hub peer list. Do not add those here. Blocking that phone is
+# a failure. A share guest is still refused, by the guest allow-list.
+def _parking_dispatch(handler, path: str, method: str) -> bool:
+    """Extra routes live in parking_routes.py so lanes do not edit this file.
+
+    Returns True when that module sent the response. A missing module leaves
+    every existing route unchanged. An import error inside the module raises,
+    so a broken lane does not silently 404 every parked route.
+    """
+    try:
+        import parking_routes
+    except ModuleNotFoundError as exc:
+        if exc.name != "parking_routes":
+            raise
+        return False
+    fn = getattr(parking_routes, "dispatch", None)
+    if not fn:
+        return False
+    return bool(fn(handler, path, method))
+
+
 _HOST_ONLY_PREFIXES: tuple[str, ...] = (
     "/api/fs/",         # workspace read/write/patch/tree/find/checkpoint
     "/api/terminal/",   # command execution
@@ -1426,7 +1559,7 @@ _GUEST_GET: frozenset = frozenset({
     "/api/probe", "/api/health", "/healthz", "/health",
     "/api/info", "/api/wait", "/api/history", "/api/sessions", "/api/search", "/api/vault",
     "/api/messages", "/api/sessions/export", "/api/chat/prefs", "/api/chat/prompt-trace",
-    "/api/snippets", "/api/update", "/api/ai/config",
+    "/api/update", "/api/ai/config",
 })
 _GUEST_POST: frozenset = frozenset({
     "/api/establish", "/api/messages", "/api/chat/stream", "/api/chat/project-suggest",
@@ -1898,6 +2031,31 @@ def _is_safety_zip(p: Path) -> bool:
     return p.name.startswith("pre-restore-") and p.suffix == ".zip"
 
 
+# Three copies are the bound. Each one sits in the data folder, and the restore cap is
+# four times that folder, so keeping every copy would let the cap climb on every restore.
+_SAFETY_ZIP_KEEP = 3
+
+
+def _prune_safety_zips() -> None:
+    found = [p for p in DATA_DIR.glob("pre-restore-*.zip") if _is_safety_zip(p) and p.is_file()]
+    found.sort(key=lambda p: (p.stat().st_mtime_ns, p.name))
+    for old in found[:-_SAFETY_ZIP_KEEP]:
+        try:
+            old.unlink()
+        except OSError:
+            pass
+
+
+def _restore_cap_error(cap: int, saved: str = "") -> str:
+    msg = (
+        "This backup unpacks to far more data than this PC holds, so it was not restored. "
+        f"The cap is {cap} bytes and there is no override. Nothing was changed."
+    )
+    if saved:
+        msg += f" Your data was also saved to {saved}."
+    return msg
+
+
 def _zip_data_folder(zf, *, for_backup: bool) -> list[str]:
     """Add the data folder to zf as data/... Returns the names added.
     A backup leaves out secrets and safety copies; a safety copy keeps everything."""
@@ -1909,8 +2067,12 @@ def _zip_data_folder(zf, *, for_backup: bool) -> list[str]:
         if not p.is_file() or _is_safety_zip(p) or p.name.endswith((".tmp", ".restoring")):
             continue
         rel = p.relative_to(data_dir)
-        if for_backup and len(rel.parts) == 1 and p.name in _BACKUP_SECRET_FILES:
-            continue
+        if for_backup and len(rel.parts) == 1:
+            low = p.name.casefold()
+            secret = p.name in _BACKUP_SECRET_FILES or low in {n.casefold() for n in _BACKUP_SECRET_FILES}
+            # env.local is the API-key file. A backup never carries it, at the app root or here.
+            if secret or low == "env.local" or low.startswith(".env"):
+                continue
         name = (Path("data") / rel).as_posix()
         zf.write(p, name)
         added.append(name)
@@ -2096,7 +2258,7 @@ def _restore_package(blob: bytes) -> tuple[int, dict]:
             pass
         cap = max(_RESTORE_MIN_CAP, _RESTORE_CAP_FACTOR * have_now)
         if need > cap:
-            return 400, {"error": "This backup unpacks to far more data than this PC holds, so it was not restored. Nothing was changed.", "skipped": skipped}
+            return 400, {"error": _restore_cap_error(cap), "skipped": skipped, "cap": cap}
         try:
             need += have_now
             free = shutil.disk_usage(DATA_DIR if DATA_DIR.is_dir() else DATA_DIR.parent).free
@@ -2152,8 +2314,7 @@ def _restore_package(blob: bytes) -> tuple[int, dict]:
                         written += len(chunk)
                         if written > cap:
                             _undo_stage()
-                            return 400, {"error": "This backup unpacks to far more data than this PC holds, so it was not restored. Nothing was changed. "
-                                                  f"Your data was also saved to {safety}.", "safety_copy": str(safety), "skipped": skipped}
+                            return 400, {"error": _restore_cap_error(cap, str(safety)), "safety_copy": str(safety), "skipped": skipped, "cap": cap}
                         dst.write(chunk)
                 if target.suffix.lower() in (".db", ".sqlite", ".sqlite3"):
                     why = _db_refusal(tmp, target.relative_to(DATA_DIR).as_posix())
@@ -2206,6 +2367,7 @@ def _restore_package(blob: bytes) -> tuple[int, dict]:
     except Exception as e:
         print(f"[restore] upgrade after restore failed: {e}")
         upgrade_note = "Restart the app so it can finish updating the restored data. "
+    _prune_safety_zips()
     return 200, {
         "ok": True,
         "restored": len(tmps),
@@ -3481,6 +3643,84 @@ _BAD_ID_SENTENCE = "That id is not valid."
 _ROUTE_FAIL_SENTENCE = "That did not work. Try again."
 
 
+def _guest_session_ids(scope) -> set[int]:
+    """Chats a share guest may see. Empty means nothing, and never chat 0."""
+    if not scope:
+        return set()
+    if "session_ids" in scope:
+        out: set[int] = set()
+        for raw in scope.get("session_ids") or ():
+            try:
+                n = int(raw)
+            except (TypeError, ValueError):
+                continue
+            if n > 0:
+                out.add(n)
+        return out
+    try:
+        sid = int(scope.get("session_id") or 0)
+    except (TypeError, ValueError):
+        return set()
+    return {sid} if sid > 0 else set()
+
+
+def _chats_for_project(project_key: str) -> set[int]:
+    """Chats that belong to a project share. Unknown or empty projects yield nothing.
+
+    A custom project is the chats whose project id is that project. If it has
+    none, the guest sees nothing: not chat 0, and not another project's chats.
+    A category key such as engineering is that category's chats, except chats
+    that were moved into a different project.
+    """
+    key = str(project_key or "").strip()
+    for _ in range(2):
+        nxt = unquote(key)
+        if nxt == key:
+            break
+        key = nxt
+    key = key.strip()
+    if not key:
+        return set()
+    try:
+        projects = db.list_projects(500)
+        sessions = db.session_scope_rows()
+    except Exception:
+        return set()
+    matched = []
+    for p in projects:
+        if (key == str(p.get("id") or "") or key == str(p.get("slug") or "")
+                or key.lower() == str(p.get("name") or "").lower()):
+            matched.append(p)
+    ids = {int(p["id"]) for p in matched if int(p.get("id") or 0) > 0}
+    owned = {
+        int(s["id"]) for s in sessions
+        if int(s.get("id") or 0) > 0 and int(s.get("project_id") or 0) in ids
+    }
+    if owned:
+        return owned
+    cats = dict(db.FIXED_CATEGORIES)
+    cat = ""
+    if key in cats:
+        cat = key
+    elif matched and all(str(p.get("slug") or "") in cats for p in matched):
+        got = {str(p.get("category") or "") for p in matched}
+        if len(got) == 1 and next(iter(got)) in cats:
+            cat = next(iter(got))
+    if not cat:
+        return set()
+    others = {int(p["id"]) for p in projects if int(p.get("id") or 0) > 0 and int(p["id"]) not in ids}
+    out: set[int] = set()
+    for s in sessions:
+        sid = int(s.get("id") or 0)
+        if sid <= 0 or str(s.get("category") or "") != cat:
+            continue
+        pid = int(s.get("project_id") or 0)
+        if pid and pid in others:
+            continue
+        out.add(sid)
+    return out
+
+
 def _route_int(raw, *, lo: int = 0, hi: int = 2**62) -> int | None:
     """A whole number from a URL or body, or None. Strings, negatives and huge values are None."""
     try:
@@ -3571,30 +3811,86 @@ class Handler(BaseHTTPRequestHandler):
         return tok
 
     def _chat_tools_guard(self, sid: int, write: bool):
-        """None when allowed, else (status, message). Share guests only reach their own chat."""
+        """None when allowed, else (status, message). Share guests only reach their own chats."""
         if _is_host_request(self.headers, self.client_address[0]):
             return None
-        scoped = None
-        if app_auth and hasattr(app_auth, "token_session_acl"):
-            scoped = app_auth.token_session_acl(self._request_token())
+        scoped = self._guest_scope()
         if scoped:
-            if int(scoped["session_id"]) != int(sid):
+            if int(sid) not in _guest_session_ids(scoped):
                 return 404, "Chat not found."
             if write and scoped.get("acl") == "view":
                 return 403, "This share is view-only."
         return None
 
     def _guest_scope(self, allow_query: bool = False):
-        """The chat scope of a share guest, or None (host, or a joined device's own token)."""
+        """The chat scope of a share guest, or None (host, or a joined device's own token).
+
+        A project share names a project and no chat. Resolve it to that project's
+        own chats. No chats means an empty set: the guest sees nothing, never chat 0
+        and never another project's chats. A passcode-joined phone has no scope, so
+        it keeps the P14 management routes. A share guest stays forbidden on them.
+        """
         if _is_host_request(self.headers, self.client_address[0]):
             return None
-        if app_auth and hasattr(app_auth, "token_session_acl"):
-            return app_auth.token_session_acl(self._request_token(allow_query)) or None
-        return None
+        if not (app_auth and hasattr(app_auth, "token_session_acl")):
+            return None
+        raw = app_auth.token_session_acl(self._request_token(allow_query)) or None
+        if not raw:
+            return None
+        scope = dict(raw)
+        project = str(scope.get("project_key") or "").strip()
+        try:
+            sid = int(scope.get("session_id") or 0)
+        except (TypeError, ValueError):
+            sid = 0
+        if project and sid <= 0:
+            ids = _chats_for_project(project)
+            scope["session_ids"] = ids
+            scope["session_id"] = next(iter(ids)) if len(ids) == 1 else 0
+        else:
+            scope["session_ids"] = {sid} if sid > 0 else set()
+        return scope
+
+    def _bind_joined_device(self, ip: str, token: str) -> None:
+        """Remember the login token of a phone that joined, so removing it can revoke now."""
+        if not token or not app_auth or not hasattr(app_auth, "bind_device_token"):
+            return
+        try:
+            import hub
+            ip = hub.normalize_peer_ip(ip) or ip
+        except Exception:
+            pass
+        app_auth.bind_device_token(ip, token)
+
+    def _revoke_removed_device(self, ip: str) -> int:
+        """Removing a device deletes its token immediately, not after 30 days."""
+        if not ip or not app_auth or not hasattr(app_auth, "revoke_device_tokens"):
+            return 0
+        try:
+            import hub
+            ip = hub.normalize_peer_ip(ip) or ip
+        except Exception:
+            pass
+        return int(app_auth.revoke_device_tokens(ip).get("revoked") or 0)
+
+    def _withdraw_share_link(self, ip: str):
+        """Host-only. Pull a share link before its 7 days run out."""
+        if not _is_host_request(self.headers, self.client_address[0]):
+            return self._json(403, {"ok": False, "error": "host only"})
+        if not app_auth or not hasattr(app_auth, "withdraw_share"):
+            return self._json(503, {"ok": False, "error": "auth unavailable"})
+        try:
+            data = json.loads(self._body().decode() or "{}")
+            if not isinstance(data, dict):
+                raise ValueError
+        except (ValueError, UnicodeError):
+            return self._json(400, {"ok": False, "error": "The request was not valid."})
+        r = app_auth.withdraw_share(str(data.get("share_token") or ""))
+        return self._json(200 if r.get("ok") else 400, r)
 
     def _guest_chat_refusal(self, path: str, scoped: dict):
-        """None when this guest call stays inside its own chat, else (status, message)."""
-        sid = int(scoped["session_id"])
+        """None when this guest call stays inside its own chats, else (status, message)."""
+        allowed = _guest_session_ids(scoped)
         cmd = self.command
         if cmd == "POST" and path in ("/api/messages", "/api/chat/stream", "/api/chat/project-suggest", "/api/presence/typing"):
             body, ctype = self._body(), self.headers.get("Content-Type", "")
@@ -3611,11 +3907,11 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, TypeError, AttributeError):
                 return 400, "The request was not valid."
             bad = self._chat_tools_guard(asked, write=path != "/api/presence/typing")
-            if bad or parent not in (0, sid):
+            if bad or (parent and parent not in allowed):
                 return bad or (404, "Chat not found.")
             for mid in msg_ids:
                 row = db.get_message(mid) if mid else None
-                if row and int(row.get("session_id") or 0) != sid:
+                if row and int(row.get("session_id") or 0) not in allowed:
                     return 404, "Chat not found."
         elif cmd == "PATCH":
             return self._chat_tools_guard(int(path.rstrip("/").rsplit("/", 1)[-1]), write=True)
@@ -3743,22 +4039,19 @@ class Handler(BaseHTTPRequestHandler):
         # *creates* the session, and a missing passcode is not passcode_required.
         if not st.get("passcode_required"):
             return True
-        # Rate-limit brute force from LAN/WiFi attackers
+        # Rate-limit brute force from LAN/WiFi attackers. The 20-in-5-minutes lockout is unchanged.
         now = time.time()
-        fails = _auth_fails.get(ip, [])
-        fails = [t for t in fails if now - t < 300]
-        _auth_fails[ip] = fails
-        if len(fails) >= 20:
+        if _auth_fail_blocked(ip, now):
             if app_audit:
                 app_audit.log("auth_blocked", ip=ip, detail=path, ok=False)
             return False
         tok = self._request_token(allow_query=path.startswith("/data/"))
         ok = app_auth.verify_token(tok)
         if not ok:
-            _auth_fails[ip].append(now)
+            nfail = _auth_fail_add(ip, now)
             if app_audit:
                 app_audit.log("auth_fail", ip=ip, detail=path, ok=False)
-            if email_resend and len(_auth_fails[ip]) == 10:
+            if email_resend and nfail == 10:
                 email_resend.send_security_alert(
                     f"10 failed auth from {ip}",
                     f"Path: {path}\nTime: {datetime.now().isoformat()}\nPossible WiFi/port attack.",
@@ -3862,15 +4155,12 @@ class Handler(BaseHTTPRequestHandler):
         if _is_local_host(ip):
             return False
         key = self._guess_key(ip)
-        now = time.time()
-        fails = [t for t in _auth_fails.get(key, []) if now - t < 300]
-        _auth_fails[key] = fails
-        return len(fails) >= 20
+        return _auth_fail_blocked(key, time.time())
 
     def _note_passcode_fail(self, ip: str) -> None:
         if _is_local_host(ip):
             return
-        _auth_fails.setdefault(self._guess_key(ip), []).append(time.time())
+        _auth_fail_add(self._guess_key(ip), time.time())
 
     def send_header(self, keyword, value):
         if keyword.lower() == "content-type":
@@ -4179,13 +4469,32 @@ class Handler(BaseHTTPRequestHandler):
         turn_note = ""
         stored_tail: list[int] = []
         claimed_id, claimed_abort = uuid.uuid4().hex, threading.Event()  # the claim made above, reused as the stream
+        held_gen = None
+
+        def _drop_gate() -> None:
+            nonlocal held_gen
+            lk = held_gen
+            held_gen = None
+            if lk is not None:
+                lk.release()
+
         if regen_id or replace_id:
             turn_sid = int(data.get("session_id", 0) or 0)
             # The server is the only place that knows a reply is being written: two tabs
             # (or a tab and a phone) must not both change the same turn.
             # Check and claim in one step: two requests at the same instant must not both pass.
+            if turn_sid:
+                held_gen = _chat_generation_lock(turn_sid)
+                if not held_gen.acquire(blocking=False):
+                    held_gen = None
+                    if replace_id:
+                        _drop_failed_edit_files(turn_sid, replace_id, data.get("attachment_ids"))
+                    return self._json(409, {"error": "AirGPT is still answering in this chat. Wait for it or press Stop."})
             with _chat_streams_lock:
                 if turn_sid and any(int(r.get("session_id") or 0) == turn_sid for r in _chat_streams.values()):
+                    _drop_gate()
+                    if replace_id:
+                        _drop_failed_edit_files(turn_sid, replace_id, data.get("attachment_ids"))
                     return self._json(409, {"error": "AirGPT is still answering in this chat. Wait for it or press Stop."})
                 if turn_sid:
                     _chat_streams[claimed_id] = {"abort": claimed_abort, "session_id": turn_sid, "started": time.time()}
@@ -4194,11 +4503,24 @@ class Handler(BaseHTTPRequestHandler):
                 turn_sid, regen_id or replace_id, data.get("attachment_ids")
             )
             if turn_err:
+                with _chat_streams_lock:
+                    _chat_streams.pop(claimed_id, None)
+                if claimed_id in self._stream_ids:
+                    self._stream_ids.remove(claimed_id)
+                _drop_gate()
+                if replace_id:
+                    _drop_failed_edit_files(turn_sid, replace_id, data.get("attachment_ids"))
                 return self._json(409, {"error": turn_err})
             turn_files = _turn_file_ids(turn_sid, int(turn_user["id"]))  # the question's own files go again
             if regen_id:
                 text = str(turn_user.get("text") or "").strip()
         if not text:
+            if regen_id or replace_id:
+                with _chat_streams_lock:
+                    _chat_streams.pop(claimed_id, None)
+                if claimed_id in self._stream_ids:
+                    self._stream_ids.remove(claimed_id)
+            _drop_gate()
             return self._json(400, {"error": "text required"})
 
         mode = str(data.get("mode", "general"))
@@ -4259,6 +4581,16 @@ class Handler(BaseHTTPRequestHandler):
                 cat = db.MODE_TO_CATEGORY.get(mode, "general")
                 sess = db.create_session("New chat", capture_type="ai", category=cat)
                 session_id = sess["id"]
+
+        # A second plain send waits here. It is stored, then sent as a new question
+        # after this chat's current generation. It does not run beside it, and it
+        # does not read replace_msg_id (that shared path deleted an answered turn).
+        if session_id and not (regen_id or replace_id):
+            held_gen = _wait_plain_turn(session_id, {
+                "text": text,
+                "attachment_ids": _clean_attach_ids(data.get("attachment_ids"), None),
+                "replace_msg_id": 0,
+            })
 
         def _drop_old_turn() -> None:
             """The new answer (or a stopped part of it) is saved: only now does the old
@@ -4335,10 +4667,13 @@ class Handler(BaseHTTPRequestHandler):
 
         def _undo_edit() -> None:
             """The edit produced no saved text: the old question and answer stay, and the
-            edited copy of the question must not be left behind as a duplicate."""
+            edited copy of the question must not be left behind as a duplicate.
+            A file attached for this edit goes too, or a reload hides Edit and Try again."""
             if replace_id and user_msg:
                 db.delete_message(int(user_msg["id"]))
                 bump_sync()
+            if replace_id:
+                _drop_failed_edit_files(session_id, replace_id, data.get("attachment_ids"))
 
         event_q: queue.Queue = queue.Queue()
         done_ev: dict = {"analysis": "", "model": "", "error": "", "trace": None, "partial": ""}
@@ -4463,6 +4798,7 @@ class Handler(BaseHTTPRequestHandler):
             if not stop_ev.get("saved"):
                 _undo_edit()
             _release()
+            _drop_gate()
             self._sse_send(stop_ev)
             self._sse_end()
             return
@@ -4503,6 +4839,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             _undo_edit()
         _release()
+        _drop_gate()
         if held_final and not client_gone:
             self._sse_send(held_final)
         elif done_ev.get("error") and not held_final:
@@ -4861,6 +5198,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if not self._gate(path):
             return
+        if _parking_dispatch(self, path, "GET"):
+            return
         if path == "/api/establish":
             return self._handle_establish()
         name = device_name_from_ua(ua, ip)
@@ -5035,13 +5374,14 @@ class Handler(BaseHTTPRequestHandler):
                 )
             mdns_u = wifi_access.mdns_url() if wifi_access else None
             share_meta: dict = {}
-            if app_auth and hasattr(app_auth, "token_session_acl") and not _is_local_host(ip):
-                scoped = app_auth.token_session_acl(self._request_token())
+            if not _is_local_host(ip):
+                scoped = self._guest_scope()
                 if scoped:
+                    ids = _guest_session_ids(scoped)
                     share_meta = {
                         "share_acl": scoped.get("acl"),
                         "access_level": scoped.get("access_level"),
-                        "session_id": scoped.get("session_id"),
+                        "session_id": next(iter(ids)) if len(ids) == 1 else 0,
                     }
             try:
                 devices = db.list_devices()
@@ -5146,11 +5486,20 @@ class Handler(BaseHTTPRequestHandler):
             sid_raw = q.get("session_id", [None])[0]
             sid = int(sid_raw) if sid_raw not in (None, "", "0") else None
             gs = self._guest_scope()
-            if gs:  # a share guest hears about its own chat only
-                sid = int(gs["session_id"])
+            allowed = _guest_session_ids(gs) if gs else None
+            if gs:  # a share guest hears about its own chats only, never chat 0
+                if allowed and len(allowed) == 1:
+                    sid = next(iter(allowed))
+                elif not allowed:
+                    sid = -1
+                else:
+                    sid = None
             # Non-blocking poll — long-wait starved SSE/chat threads under browser spam
             new_chat = db.get_messages(since_id=since, limit=80, session_id=sid) if since else []
             new_hist = db.get_messages(since_id=hist_since, limit=40, session_id=sid if gs else None) if hist_since else []
+            if gs and sid is None:
+                new_chat = [m for m in new_chat if int(m.get("session_id") or 0) in allowed]
+                new_hist = [m for m in new_hist if int(m.get("session_id") or 0) in allowed]
             # Cheap poll: reuse cached LAN URL / tunnel only — no PowerShell/netsh every tick
             cached = _lan_diag_cache.get("value") or {}
             lan_url = cached.get("lan_url")
@@ -5206,7 +5555,23 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/history":
             since = int(q.get("since", ["0"])[0])
             gs = self._guest_scope()
-            gsid = int(gs["session_id"]) if gs else None  # a share guest sees its own chat only
+            if gs:
+                allowed = _guest_session_ids(gs)  # empty: nothing, and never a query for chat 0
+                if not allowed:
+                    if since:
+                        return self._json(200, {"messages": [], "latest_id": db.latest_id(), "incremental": True})
+                    return self._json(200, {"messages": [], "by_date": [], "latest_id": 0, "session_id": 0, "has_more": False})
+                if len(allowed) > 1:
+                    msgs = []
+                    for one in allowed:
+                        msgs.extend(db.get_messages(since_id=since, limit=200 if since else 500, session_id=one))
+                    msgs.sort(key=lambda m: int(m.get("id") or 0))
+                    if since:
+                        return self._json(200, {"messages": msgs, "latest_id": db.latest_id(), "incremental": True})
+                    return self._json(200, {"messages": msgs, "by_date": [], "latest_id": db.latest_id(), "session_id": 0, "has_more": False})
+                gsid = next(iter(allowed))
+            else:
+                gsid = None
             if since:
                 msgs = db.get_messages(since_id=since, limit=200, session_id=gsid)
                 return self._json(200, {"messages": msgs, "latest_id": db.latest_id(), "incremental": True})
@@ -5434,6 +5799,13 @@ class Handler(BaseHTTPRequestHandler):
             fmt = (q.get("format", ["md"])[0] or "md").lower()
             if fmt not in ("md", "json"):
                 return self._json(400, {"error": "format must be md or json"})
+            # A joined phone may export this one chat. A share guest may not.
+            # The whole-PC backup is /api/export, which stays host-only.
+            scoped = self._guest_scope()
+            if scoped:
+                if int(scoped.get("session_id") or 0) != sid:
+                    return self._json(404, {"error": "Chat not found."})
+                return self._json(403, {"error": "A shared link cannot export."})
             bad = self._chat_tools_guard(sid, write=False)
             if bad:
                 return self._json(bad[0], {"error": bad[1]})
@@ -5457,9 +5829,13 @@ class Handler(BaseHTTPRequestHandler):
             off = max(0, int(q.get("offset", ["0"])[0] or 0))
             gs = self._guest_scope()
             rows = db.list_sessions(1_000_000 if gs else lim, 0 if gs else off)  # a guest's old chat must not fall off the limit
-            if gs:  # a share guest lists its own chat only
-                rows = [s for s in rows if int(s["id"]) == int(gs["session_id"])]
-            busy = _generating_sessions(int(gs["session_id"]) if gs else None)
+            if gs:  # a share guest lists its own chats only, never chat 0
+                allowed = _guest_session_ids(gs)
+                rows = [s for s in rows if int(s["id"]) in allowed]
+                busy_only = next(iter(allowed)) if len(allowed) == 1 else None
+            else:
+                busy_only = None
+            busy = _generating_sessions(busy_only)
             for r in rows:
                 if int(r["id"]) in busy:
                     r["generating"] = True
@@ -5482,19 +5858,19 @@ class Handler(BaseHTTPRequestHandler):
             gs = self._guest_scope()
             found = db.search_messages_and_sessions(sq, date_f, 5000 if gs else lim)
             if gs:
-                own = int(gs["session_id"])
-                found["sessions"] = [s for s in found["sessions"] if int(s["id"]) == own]
-                found["messages"] = [m for m in found["messages"] if int(m.get("session_id") or 0) == own]
+                allowed = _guest_session_ids(gs)
+                found["sessions"] = [s for s in found["sessions"] if int(s["id"]) in allowed]
+                found["messages"] = [m for m in found["messages"] if int(m.get("session_id") or 0) in allowed]
             return self._json(200, found)
 
         if path == "/api/vault":
             tree = db.list_vault_tree()
             gs = self._guest_scope()
             if gs:
-                own = int(gs["session_id"])
+                allowed = _guest_session_ids(gs)
                 for cat in tree["categories"]:
-                    cat["sessions"] = [s for s in cat["sessions"] if int(s["id"]) == own]
-                tree["recent"] = [s for s in db.list_sessions(1_000_000) if int(s["id"]) == own]
+                    cat["sessions"] = [s for s in cat["sessions"] if int(s["id"]) in allowed]
+                tree["recent"] = [s for s in db.list_sessions(1_000_000) if int(s["id"]) in allowed]
             return self._json(200, tree)
 
         if path == "/api/projects":
@@ -5530,8 +5906,8 @@ class Handler(BaseHTTPRequestHandler):
 
             try:
                 if self._guest_scope():
-                    # Saved prompts are the host's own library, not part of the shared chat.
-                    return self._json(200, {"ok": True, "items": [], "shared_view": True})
+                    # Saved prompts are the host's library. A share guest cannot read them.
+                    return self._json(403, {"ok": False, "error": "A shared link cannot read saved prompts."})
                 return self._json(200, {"ok": True, "items": snippets.list_all()})
             except snippets.SnippetError as e:
                 return self._json(e.status, {"ok": False, "error": str(e)})
@@ -5572,11 +5948,18 @@ class Handler(BaseHTTPRequestHandler):
             since = int(q.get("since", ["0"])[0])
             sid = q.get("session_id", [None])[0]
             session_id = int(sid) if sid not in (None, "", "all") else None
-            # Scoped share guests may only read their shared session
-            if app_auth and hasattr(app_auth, "token_session_acl"):
-                scoped = app_auth.token_session_acl(self._request_token())
-                if scoped and not _is_local_host(ip):
-                    session_id = int(scoped["session_id"])
+            # A share guest reads its own chats only. An empty project is nothing, not chat 0.
+            gs = self._guest_scope()
+            if gs and not _is_local_host(ip):
+                allowed = _guest_session_ids(gs)
+                if session_id not in allowed:
+                    if len(allowed) == 1 and session_id in (None, 0):
+                        session_id = next(iter(allowed))
+                    elif q.get("full", ["0"])[0] == "1":
+                        return self._json(200, {"messages": [], "by_date": [], "latest_id": 0,
+                                                "session_id": 0, "has_more": False})
+                    else:
+                        return self._json(200, {"messages": [], "latest_id": db.latest_id()})
             if q.get("full", ["0"])[0] == "1":
                 try:  # a page of the chat; the default is the newest 500, as before
                     page = max(1, min(int(q.get("limit", ["500"])[0] or 500), 500))
@@ -5631,7 +6014,7 @@ class Handler(BaseHTTPRequestHandler):
                 # token files, passcode hash, audit log or licence at the top of the folder.
                 gs = self._guest_scope(allow_query=True)
                 owners = _data_file_chats(inside)
-                if not owners or (gs and int(gs["session_id"]) not in owners):
+                if not owners or (gs and not (owners & _guest_session_ids(gs))):
                     return self._json(404, {"error": "missing"})
             ctype, extra = _data_response_plan(p.name)
             return self._send_file(p, ctype, extra)
@@ -6618,6 +7001,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if not self._gate(path):
             return
+        if _parking_dispatch(self, path, "POST"):
+            return
         if path == "/api/establish":
             return self._handle_establish()
 
@@ -6899,6 +7284,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True, "status": "queued"})
 
         if path == "/api/sessions/fork":
+            # A fork is a new chat the share link cannot open. View and post guests both stop here.
+            if self._guest_scope():
+                return self._json(403, {"error": "A shared link cannot fork a chat."})
             try:
                 data = json.loads(self._body().decode() or "{}")
                 sid = int(data.get("session_id") or 0)
@@ -7167,6 +7555,8 @@ class Handler(BaseHTTPRequestHandler):
                     except Exception:
                         pass
             if r.get("ok"):
+                if r.get("token"):
+                    self._bind_joined_device(ip, str(r["token"]))
                 if app_audit:
                     app_audit.log("auth_join", ip=ip, detail="join code" if join_code else "passcode join", ok=True)
             else:
@@ -7227,7 +7617,10 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 import hub
                 peer_ip = hub.normalize_peer_ip(path.split("/")[-2]) or path.split("/")[-2]
-                return self._json(200, hub.kick_peer(peer_ip))
+                out = hub.kick_peer(peer_ip)
+                if isinstance(out, dict):
+                    out["tokens_revoked"] = self._revoke_removed_device(str(out.get("ip") or peer_ip))
+                return self._json(200, out)
             except Exception as e:
                 return self._json(503, {"error": str(e)[:200]})
 
@@ -7304,6 +7697,9 @@ class Handler(BaseHTTPRequestHandler):
             if not r.get("ok"):
                 self._note_passcode_fail(ip)
             return self._json(200, r)
+
+        if path == "/api/shares/withdraw":
+            return self._withdraw_share_link(ip)
 
         if path.endswith("/share") and path.startswith("/api/sessions/"):
             if not app_auth:
@@ -9211,6 +9607,8 @@ class Handler(BaseHTTPRequestHandler):
         ip = self._client_ip()
         if not self._gate(path):
             return
+        if _parking_dispatch(self, path, "PATCH"):
+            return
         raw = self._body() or b"{}"
         try:
             body = json.loads(raw.decode("utf-8") or "{}")
@@ -9288,6 +9686,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         ip = self._client_ip()
         if not self._gate(path):
+            return
+        if _parking_dispatch(self, path, "DELETE"):
             return
         if path == "/api/messages":
             # Bulk clear wipes every message for everyone — host action only.
