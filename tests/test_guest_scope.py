@@ -149,8 +149,10 @@ class JoinedDeviceTests(GuestScopeBase):
 
     def test_netie_and_license_writes_are_closed(self):  # A7.8
         link = {"action": "link", "email": "attacker@evil.io", "sku": "business", "session_token": "FAKE"}
+        # S1-02: /api/netie/* is open to _auth_ok on purpose, so a missing token
+        # still hits the host-only prefix and answers 403, not 401.
         st, _ = self.req("POST", "/api/netie/account", None, link)
-        self.assertEqual(st, 401, "no token")
+        self.assertEqual(st, 403, "no token")
         st, _ = self.req("POST", "/api/netie/account", self.joined, link)
         self.assertEqual(st, 403)
         st, _ = self.req("GET", "/api/netie/account", self.joined)
@@ -207,7 +209,10 @@ class JoinedDeviceTests(GuestScopeBase):
                 f.write_bytes(b"x")
                 self.addCleanup(f.unlink)
             st, _, body = self.req("GET", "/data/" + name, self.joined, raw=True)
-            self.assertEqual(st, 404, name)
+            # S1-02: secrets are host-only (403), the same answer as a missing secret,
+            # so a joined phone cannot tell which files exist.
+            self.assertEqual(st, 403, name)
+            self.assertIn(b"host only", body)
         st, _, body = self.req("GET", "/data/" + self.png_b["filepath"], self.joined, raw=True)
         self.assertEqual(st, 200, "a chat image still shows")
         self.assertTrue(body.startswith(b"\x89PNG"))
@@ -547,10 +552,13 @@ class ShareGuestTests(GuestScopeBase):
                 f.write_bytes(b"x")
                 self.addCleanup(f.unlink)
             for tok in (self.view, self.post):
-                st, _, _ = self.req("GET", "/data/" + name, tok, raw=True)
-                self.assertEqual(st, 404, name)
-                st, _, _ = self.req("GET", "/data/%s?token=%s" % (name, tok), None, raw=True)
-                self.assertEqual(st, 404, name + " by query token")
+                st, _, body = self.req("GET", "/data/" + name, tok, raw=True)
+                # S1-02: credential files are host-only, not a pretend 404.
+                self.assertEqual(st, 403, name)
+                self.assertIn(b"host only", body)
+                st, _, body = self.req("GET", "/data/%s?token=%s" % (name, tok), None, raw=True)
+                self.assertEqual(st, 403, name + " by query token")
+                self.assertIn(b"host only", body)
         # Host and the guest's own chat attachment are unchanged; another chat's file is not served.
         st, _, body = self.req("GET", "/data/" + self.png_a["filepath"], self.view, raw=True)
         self.assertEqual(st, 200)

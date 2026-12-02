@@ -1229,6 +1229,64 @@ def workflows_push_hardware(hardware: dict[str, Any]) -> dict[str, Any]:
     return data if isinstance(data, dict) else _wf_down()
 
 
+def embed_texts(texts: list[str], *, timeout: float = 1.5) -> list[list[float]] | None:
+    """Ask Cortex for embeddings. None when the sidecar is down or the shape is wrong.
+
+    Does not spawn the engine and does not raise. Callers behind AIRGPT_CITE_GROUND
+    treat None as a soft-fail and must not report a cosine they did not compute.
+    """
+    rows = [str(t) for t in (texts or [])]
+    if not rows:
+        return []
+    data = _post("/api/rag/embed", {"texts": rows}, timeout=timeout)
+    if not isinstance(data, dict):
+        return None
+    vecs = data.get("embeddings") if isinstance(data.get("embeddings"), list) else data.get("vectors")
+    if not isinstance(vecs, list) or len(vecs) != len(rows):
+        return None
+    out: list[list[float]] = []
+    dim: int | None = None
+    for row in vecs:
+        if not isinstance(row, list) or not row:
+            return None
+        try:
+            vec = [float(x) for x in row]
+        except (TypeError, ValueError):
+            return None
+        if dim is None:
+            dim = len(vec)
+        elif len(vec) != dim:
+            return None
+        out.append(vec)
+    return out
+
+
+def text_similarity(query: str, documents: list[str], *, timeout: float = 1.5) -> list[float] | None:
+    """Ask Cortex for similarities. None when the sidecar is down.
+
+    These scores are not a cosine this process measured. Citation grounding
+    does not treat them as a cosine pass; it embeds and dots the vectors
+    itself, or it uses lexical overlap.
+    """
+    docs = [str(d) for d in (documents or [])]
+    if not docs:
+        return []
+    data = _post(
+        "/api/rag/similarity",
+        {"query": str(query or ""), "documents": docs},
+        timeout=timeout,
+    )
+    if not isinstance(data, dict):
+        return None
+    scores = data.get("scores") if isinstance(data.get("scores"), list) else data.get("similarities")
+    if not isinstance(scores, list) or len(scores) != len(docs):
+        return None
+    try:
+        return [float(s) for s in scores]
+    except (TypeError, ValueError):
+        return None
+
+
 # Start background poll when module is imported (AirGPT server boot)
 try:
     ensure_poller()

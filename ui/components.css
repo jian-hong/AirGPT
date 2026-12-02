@@ -1,0 +1,39 @@
+
+#keyVaultModal .modal-box{max-width:520px;max-height:82vh;overflow-y:auto}
+#keyVaultModal .kv-group-btn{display:flex;align-items:center;gap:8px;width:100%;margin:14px 0 8px;padding:8px 10px;border:1px solid var(--line);border-radius:999px;background:rgba(255,255,255,.03);color:var(--muted);font:inherit;font-size:11px;text-transform:uppercase;letter-spacing:.06em;font-weight:600;cursor:pointer;text-align:left}
+#keyVaultModal .kv-group-btn:hover{color:#fff;background:rgba(255,255,255,.06)}
+#keyVaultModal .kv-group-btn .chev{font-size:9px;opacity:.7;width:12px}
+#keyVaultModal .kv-group-body{display:none;margin-bottom:4px}
+#keyVaultModal .kv-group-body.open{display:block}
+.kv-card{border:1px solid var(--line);border-radius:18px;padding:10px 14px;margin-bottom:10px;cursor:pointer}
+.kv-card.kv-ok{border-color:rgba(60,180,110,.55)}
+.kv-card .kv-body{display:none;margin-top:8px}
+.kv-card.open .kv-body{display:block}
+.kv-card.open{cursor:default}
+.kv-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.kv-head .kv-title{display:flex;align-items:center;gap:8px;min-width:0}
+.kv-head .kv-chev{font-size:10px;opacity:.55;flex-shrink:0}
+.kv-chip{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.kv-ok .kv-chip{border-color:rgba(60,180,110,.55);color:#3cb46e}
+.kv-note{margin:6px 0 4px}
+.kv-steps{margin:4px 0 8px 18px;padding:0;font-size:12px;color:var(--muted)}
+.kv-steps li{margin:2px 0}
+.kv-actions{display:flex;flex-direction:column;gap:8px}
+.kv-link{border-radius:999px;text-decoration:none;text-align:center}
+.kv-paste{display:flex;gap:8px}
+.kv-paste input{flex:1}
+
+/* Repeated static inline styles (used 3 or more times). Declarations match
+   the old style attributes. The longer selectors beat settings rules that
+   those inline styles used to override. Three display:none attributes stay
+   on #projectsSection, #tunnelPasscodeBtn and #ghDisconnectBtn because the
+   page shows them by clearing the inline style. */
+.ag-hide{display:none}
+#settingsModal .settings-cursor .qr-img.ag-hide{display:none}
+.ag-section-flush{border-top:0;padding-top:0}
+#settingsModal .settings-section.ag-section-flush{border-top:0;padding-top:0}
+.ag-mb-8{margin-bottom:8px}
+#settingsModal .settings-check.ag-mb-8{margin-bottom:8px}
+.ag-mt-10{margin-top:10px}
+#settingsModal .settings-cursor .sc-connect-actions.ag-mt-10{margin-top:10px}
+.ag-m-008{margin:0 0 8px}

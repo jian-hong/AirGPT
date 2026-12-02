@@ -3,6 +3,16 @@
 What exists in this repo and where. Update when structure changes, not when state changes
 - state lives in STATUS.md.
 
+- `bundle/` -- one-machine launcher for AirGPT (`127.0.0.1:8765`), DMS
+  (`127.0.0.1:8011`, `DMS_CMD`), and OpenVault (`127.0.0.1:5000`,
+  `OPENVAULT_CMD`). `python -m bundle.launch`. Token store is
+  `bundle/token_store.py` (OS keychain, plus a mode 0600 file). The token
+  is never printed. Compose: `bundle/docker-compose.yml` (siblings profile
+  for DMS and OpenVault images). Guide: `docs/ONBOARDING.md`. First-run
+  page: `ui/onboarding.html` and `python -m bundle.launch --ui`.
+  Bind and tunnel defaults: `bundle/posture.py`. `AIRGPT_BIND` defaults to
+  `127.0.0.1`. `AIRGPT_TUNNEL` defaults off. Decision: `docs/decisions/DR-0008-localhost-bind-and-tunnel-off.md`.
+  Tests: `tests/test_ready03_bundle.py` (Linux and Windows CI job `ready03`).
 - Request gates in `clipdrop.py`, in the order they run: `_wrap_dispatch`
   (cross-site guard `_origin_gate`, bad JSON 400, crash 500) around every
   `do_*`; then `Handler._gate` (passcode set, token, host-only paths,
@@ -10,6 +20,13 @@ What exists in this repo and where. Update when structure changes, not when stat
   is `_is_host_request` and needs `_is_trusted_host(Host)`. A new route is
   closed to share guests until it is added to the allow-list. Tests:
   `tests/test_origin_guard.py`, `tests/test_guest_scope.py`.
+- `push_notify.py` -- host queue for an event the caller already classified.
+  `POST /api/push/notify` accepts `{"kind":"waiting"}` or `{"kind":"finished"}`
+  and stores the title `Waiting on you` or `Agent finished`.
+  `GET /api/push/pending` returns those titles. Off unless `AIRGPT_PUSH=1`
+  (`sent` false, `reason` `flag_off`). The same kind inside 30 seconds is not
+  stored again. No network send and no model call. Tests:
+  `tests/test_push_notify.py`.
 - `ui/sanitize.js` -- allow-list HTML cleaner (`AirSanitize.clean`), used when
   DOMPurify is missing. Buttons built from data use `data-call="fn"` with
   `data-arg` / `data-args`, dispatched by one listener in `index.html`
@@ -97,6 +114,17 @@ What exists in this repo and where. Update when structure changes, not when stat
 - `ui/touch.css` -- under `(pointer: coarse)`, small controls keep their
   look and get an invisible 44x44 tap layer. On phones the chat title bar
   folds Background tasks, Export and Share into one menu (`#chatMoreBtn`).
+- `ui/blocked-reason.css` -- Apps hub and the model menu state why an action
+  is unavailable as visible text (Check again / Scan again), not a tooltip.
+- `ui/icons.svg` + `ui/icons.css` -- Lucide sprite. Menu, group, filter,
+  instructions and collapse each have their own icon; invite cards use it
+  too. Icon buttons 36px, 44px on touch.
+- `ui/tokens.css`, `ui/base.css`, `ui/legal.css`, `ui/components.css` -- shell
+  tokens and the styles that used to live in the two `index.html` style blocks.
+  Tokens (`--airgpt-*`) load first, then base, then `ui/legal.css` (clickwrap
+  and legal links, outside the phone rules), then phone/touch/icons, then
+  components. Repeated static inline styles are classes on the component
+  sheet. Scripts stay in `index.html`.
 - Rendering: `renderMd` caps KaTeX (`_KATEX_SAFE`, a TeX length limit,
   no `\def`-style macros) and runs `cleanMermaidSvg` after Mermaid draws, so
   labels and themeCSS cannot carry page ids; `sanitizeHtml` also drops
@@ -169,6 +197,16 @@ What exists in this repo and where. Update when structure changes, not when stat
   chunk shares no other question word; its chunks are ordered by the other
   channels. `dense_weight()`: the vector channel weighs 0.6 under the hash
   embedder, 1.0 with a real model (`tests/test_dense_weight.py`).
+- `rag/rerank.py` `AIRGPT_RERANK` (default off) and `rag/cite_ground.py`
+  `AIRGPT_CITE_GROUND` (default off). Rerank, when on, blends lexical
+  similarity at 0.3 with a model score at 0.7 over 64 candidates and does not
+  drop the exact-term or name channel's first chunk; a missing model keeps RRF
+  order and is not downloaded (`tests/RAG/rerank_bench.py`). Citation
+  grounding, when on, scores each sentence against the chunk it cites (cosine
+  only when vectors were dotted here, otherwise lexical overlap; threshold
+  0.63 ×0.8 down to just above 0.3; at most 4 chunks) and a failure loses its
+  `[n]` marker (`tests/RAG/cite_bench.py`, `tests/test_cite_ground.py`). Flag
+  off leaves today's retrieval order and citation text. PR #90 is superseded.
 - `rag/retrieve.py` `bridge_hops` -- a second search when the first pass does
   not cover the question: the rare name or code beside the question's own name
   (in at most `BRIDGE_MAX_DF` chunks) is searched with the uncovered words and
@@ -269,3 +307,20 @@ What exists in this repo and where. Update when structure changes, not when stat
   `width`/`height` and `full_width`/`full_height`. Confirm gate unchanged.
   Tests: `tests/test_desktop_computer_use.py`,
   `tests/test_desktop_click_bench.py`.
+- `clipdrop._HOST_ONLY_PREFIXES` (26) plus `_is_host_only_write` (licence
+  and legal-accept writes) are the guest boundary; it is still a deny-list
+  (DR-0003 allowlist is `proposed`). `/data/` serves a guest only `files/`
+  and `thumbs/` (`_guest_may_read_data`). Pinned by
+  `tests/test_guest_boundary.py`.
+- `legal/` -- `terms.md`, `privacy.md`, `privacy-summary.md`, `contact.md`,
+  `VERSION`. Served as escaped HTML at `/legal/{terms,privacy,contact}`
+  (`clipdrop._md_render`; dir overridable with `AIRGPT_LEGAL_DIR`). Host
+  clickwrap: `GET /api/legal/status`, host-only `POST /api/legal/accept`,
+  record in `data/legal_consent.json`; re-prompts when `legal/VERSION`
+  changes. Every claim in `privacy.md` must stay true of the code.
+  `tests/test_legal_surface.py`.
+- `ai_engine.py` DeepSeek lane: ids are `DEEPSEEK_CHAT_MODEL` /
+  `DEEPSEEK_REASONER_MODEL` (env overrides); reasoner has
+  `REASONER_DEADLINE_S`; failures go through `classify_provider_error`.
+  The direct cascade is a sanctioned offline mode (F1); the agent loop
+  stays Cortex's. `tests/test_model_lane.py`.

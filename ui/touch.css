@@ -19,12 +19,12 @@
 /* The invisible layer: centred on the control, never smaller than 44x44, never changes the layout.
    :where() keeps position:relative from beating any control that is already positioned. */
 @media(pointer:coarse){
-  :where(#sideToggleTop,#modelBtn,#thinkBtn,#micBtn,.cprefs-btn,.plens-meter,
+  :where(.menu-btn,#modelBtn,#thinkBtn,#micBtn,.cprefs-btn,.plens-meter,
     .topbar .menu-btn,.topbar #settingsBtn,.topbar #bgTasksTopBtn,.chat-titlebar-actions .chat-share-btn,.chat-more-btn,
     .msg .meta button,.msg .cb-copy,.queue-chip button,.edit-chip button,
     .rag-back,.rag-tabs .btn,.rag-back-sessions,.hub-share-row .btn,#hubLockdownBtn,.openide-empty-ctas button,
     .send-fail-acts .btn,#bgTasksPanel .bgFoot button,.ds-ico){position:relative}
-  #sideToggleTop::after,#modelBtn::after,#thinkBtn::after,#micBtn::after,.cprefs-btn::after,.plens-meter::after,
+  .menu-btn::after,#modelBtn::after,#thinkBtn::after,#micBtn::after,.cprefs-btn::after,.plens-meter::after,
   .topbar .menu-btn::after,.topbar #settingsBtn::after,.topbar #bgTasksTopBtn::after,.chat-titlebar-actions .chat-share-btn::after,.chat-more-btn::after,
   .msg .meta button::after,.msg .cb-copy::after,.queue-chip button::after,.edit-chip button::after,
   .rag-back::after,.rag-tabs .btn::after,.rag-back-sessions::after,.hub-share-row .btn::after,#hubLockdownBtn::after,.openide-empty-ctas button::after,

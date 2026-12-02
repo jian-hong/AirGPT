@@ -44,6 +44,16 @@ class WorkspaceGuards(unittest.TestCase):
         hub = _body("showAppsHubPage")
         self.assertIn("a.can_start", hub)
         self.assertIn("location.port", hub)
+        self.assertIn("appsHubBlockedHtml", hub)
+        self.assertNotIn(
+            'disabled title="Not running, and AirGPT cannot start it', hub
+        )
+
+    def test_apps_hub_blocked_reason_is_visible_text(self):
+        blocked = _body("appsHubBlockedHtml")
+        self.assertIn("Check again", blocked)
+        self.assertIn("Not running, and AirGPT cannot start it", blocked)
+        self.assertIn("ah-blocked-reason", blocked)
 
     def test_retry_health_does_not_navigate(self):
         self.assertNotRegex(PAGE, r"showHostingPage\(\)\">Retry health")

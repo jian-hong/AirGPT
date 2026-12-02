@@ -8,6 +8,10 @@ Personal use of AirGPT locally is free for clipboard, chat, WiFi/tunnel connecti
 
 Installing AirGPT may also install **Netie Space**. Both apps may share a Netie account identity on this machine.
 
+## Eligibility
+
+You must be 18 or older to use AirGPT; the app asks you to confirm this on first run.
+
 ## AI disclaimer
 
 Outputs can be wrong. AirGPT is not a source of legal, medical, or financial advice.

@@ -1,0 +1,26 @@
+/* Icon buttons: 36px on a pointer, 44px on touch. Sprite: /ui/icons.svg (Lucide, ISC). */
+
+.air-ico{
+  width:18px;height:18px;display:block;flex-shrink:0;
+  stroke:currentColor;fill:none;pointer-events:none;
+}
+.inv-ico .air-ico{width:16px;height:16px}
+.pm-ico .air-ico{width:16px;height:16px;display:inline-block;vertical-align:-3px}
+
+.menu-btn,
+.group-by-btn,
+.search-filter-menu-btn,
+.side-collapse-btn{
+  min-width:36px;min-height:36px;width:36px;height:36px;
+  display:grid;place-items:center;padding:0;box-sizing:border-box;
+}
+.side-collapse-btn.is-collapsed .air-ico{transform:scaleX(-1)}
+
+@media(pointer:coarse){
+  .menu-btn,
+  .group-by-btn,
+  .search-filter-menu-btn,
+  .side-collapse-btn{
+    min-width:44px;min-height:44px;width:44px;height:44px;
+  }
+}

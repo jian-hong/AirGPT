@@ -1,0 +1,46 @@
+/* AirGPT shell tokens. Role names are the usual background, card, muted,
+   accent, border, ring, success, warning and destructive set, written for
+   this UI. Each value is the literal already used by the shell. */
+:root{
+  --airgpt-background:#0a0a0a;
+  --airgpt-card:rgba(17,17,17,.72);
+  --airgpt-muted:#8a8a8a;
+  --airgpt-accent:#ffffff;
+  --airgpt-border:rgba(255,255,255,.12);
+  --airgpt-ring:rgba(120,200,255,.6);
+  --airgpt-success:#3dd68c;
+  --airgpt-warning:#e8b84a;
+  --airgpt-destructive:#e06c6c;
+  --airgpt-radius:8px;
+  --airgpt-radius-composer:26px;
+  --airgpt-radius-composer-top:16px;
+  --airgpt-font:"DM Sans",system-ui,-apple-system,sans-serif;
+  --airgpt-font-mono:"IBM Plex Mono",ui-monospace,monospace;
+  --airgpt-text-xs:11px;
+  --airgpt-text-sm:12px;
+  --airgpt-text-md:13px;
+  --airgpt-text-base:14px;
+  --airgpt-text-lg:16px;
+  --airgpt-control-height:36px;
+  --airgpt-control-height-lg:40px;
+  --airgpt-topbar-height:52px;
+  --airgpt-bump-height:34px;
+}
+body.theme-classyblack{
+  --airgpt-background:#0b0b0c;
+  --airgpt-card:rgba(18,18,20,.82);
+  --airgpt-muted:#9a958c;
+  --airgpt-accent:#e8e0d4;
+  --airgpt-border:rgba(212,196,168,.14);
+  --airgpt-warning:#d4a574;
+}
+body.theme-light{
+  --airgpt-background:#f5f4ef;
+  --airgpt-card:#ffffff;
+  --airgpt-muted:#555555;
+  --airgpt-accent:#1a1a1a;
+  --airgpt-border:rgba(0,0,0,.1);
+  --airgpt-success:#167a4c;
+  --airgpt-warning:#8a6200;
+  --airgpt-destructive:#b42318;
+}

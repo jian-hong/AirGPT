@@ -2,6 +2,100 @@
 
 Append-only. Never edited, only added to. Newest first.
 
+## 2026-12-02 -- RAG-RR-01 and RAG-CITE-01: blended rerank, grounded citations (#95 #96)
+
+- PR #90 (`claude/bold-thompson-botaig`) is superseded. It is not an ancestor
+  of master. The ranking tie-break (rounded fusion, `ORDER BY` row id, dense
+  chunk id) is already on this branch. The only test that exists only on that
+  branch warns on an unknown Chinese name; later abstention refuses that name.
+  Nothing was ported. Bench floors, result JSON, and later ontology, chunking,
+  and abstention work were left as they are.
+- `AIRGPT_RERANK` stays default off. When it is on, rerank scores a fixed
+  window of 64 candidates with `0.3 * lexical_sim + 0.7 * model_sim`, then
+  normalizes. Model scores outside `[0, 1]` are rescaled first so a raw logit
+  cannot bury a lexical hit. The chunk the exact-term channel or the name
+  channel ranked first is pulled into the window and is not dropped from the
+  returned prefix. A missing model keeps RRF order. No cross-encoder was
+  downloaded. `tests/RAG/rerank_bench.py` records `model_present: false` and
+  does not claim a quality gain. That JSON is not committed under
+  `results/*_latest.json`.
+- `AIRGPT_CITE_GROUND` stays default off. When it is on, each answer sentence
+  is scored against the chunks its `[n]` markers name (at most 4). The
+  threshold starts at 0.63 and is multiplied by 0.8 while it stays above 0.3.
+  Cosine is used only when this process dotted vectors (a caller embedder, a
+  64-d hash vector, or Cortex embeddings). Otherwise the score is lexical
+  overlap, and the result says cosine was not measured. A sentence that fails
+  loses its marker and is marked unsupported. Flag off leaves the citation
+  text and the citation list unchanged. Cortex embed/similarity soft-fails and
+  does not spawn a service. `tests/RAG/cite_bench.py` makes no model call and
+  no network call.
+
+## 2026-12-02 -- Combine guest lane with UI-03 and phone push
+
+- Legal clickwrap rules live in `ui/legal.css`, linked after `ui/base.css` and before `ui/phone.css`. `index.html` still has no `<style` tag. The phone grid rules in `ui/base.css` stay the SHELL-04 block.
+- `/api/push/pending`, `/api/push/notify`, `/legal/*`, `/api/legal/status`, and `/api/legal/accept` all stay. The host-only prefix list is 27, including `/api/netie` and `/api/push/`.
+
+## 2026-12-02 -- AIRGPT-UI-03: extract CSS and tokens from index.html (#108)
+
+- Both `<style>` blocks moved out of `index.html` into `ui/base.css` and
+  `ui/components.css`, linked in the same order (base, then phone/touch/icons,
+  then components). `ui/tokens.css` is linked first. `--airgpt-*` holds the
+  colours, radii, type scale and control heights; the shell variables point
+  at them and the values are the previous literals.
+- Inline `style` attributes that repeated three or more times are classes in
+  `ui/components.css`. Three `display:none` attributes stay, because the page
+  shows those controls by clearing the inline style. Scripts, handler names
+  and `onclick` values are unchanged.
+- No Orca, Rakazo or Guaca source was copied. Checks:
+  `tests/ui/test_css_extraction.py` and `tests/ui/test_css_extraction.spec.ts`.
+
+## 2026-12-02 -- AIRGPT-PUSH-16: host notification queue, flag off (#105)
+
+- `POST /api/push/notify` and `GET /api/push/pending` are host-only. The body
+  is metadata: `{"kind":"waiting"}` stores `Waiting on you`, and
+  `{"kind":"finished"}` stores `Agent finished`. Any other field is ignored
+  and is not stored or returned. An unknown kind stores nothing and answers
+  `{sent: false, reason: "unknown_kind"}`.
+- `AIRGPT_PUSH` defaults off. Off, nothing is stored and the call answers
+  `{sent: false, reason: "flag_off"}`. The same kind inside 30 seconds does
+  not store another title. No APNs, FCM, SMTP, or other network send.
+- Tests: `tests/test_push_notify.py`.
+
+## 2026-12-02 -- AIRGPT-UI-02: one icon per action, no shared hamburger (#107)
+
+- Removed the duplicate top-bar hamburger (`sideToggleTop`). `menu-btn` is
+  the one panel icon, 36px desktop and 44px on touch, and calls the same
+  sidebar toggle on phone and desktop.
+- Group chats, filter, instructions, and collapse each have their own
+  Lucide icon plus aria-label. Invite cards use the same sprite instead of
+  emoji. Sprite: `ui/icons.svg` (ISC notice in THIRD_PARTY_NOTICES.md).
+- Playwright: `tests/ui/test_icons.spec.ts` / `tests/ui/test_icons.py`.
+  Offline, no model call.
+
+## 2026-12-02 -- AIRGPT-UI-01: stopped Apps hub cards state why Open is missing (#106)
+
+- A local app that is not running and that AirGPT cannot start no longer
+  shows a greyed Open button whose reason lives only in `title`. The card
+  prints the reason, a Check again button, and a copyable start command
+  when the registry sent `launch_hint`.
+- Local-model Scanning in the effort menu lasts 10 seconds, then says
+  "No local models found. Add a model or check Ollama" with Scan again.
+- `apps_hub.probe` now returns `launch_hint` from `start` or `note`.
+- Playwright: `tests/ui/test_apps_hub_disabled.spec.ts` and
+  `tests/ui/test_apps_hub_disabled.py` against an offline stub. No model
+  call. No CI workflow edits.
+
+## 2026-11-28 -- rag-benches: oracle stamp names a pushed commit
+
+- The seven oracle JSON files were stamped `3d48b3d`, the local HEAD that generated them. That commit was squash-merged as `a74a423` and is not in the repo, so `merge-base --is-ancestor` failed on master (run 45941362714) and on this branch (run 46129688091) before those benches ran. The stamp is now `bd68822`, the parent of `a74a423`. The measured payload is unchanged. No floor moved.
+
+## 2026-11-28 -- READY-03: loopback bind, tunnel off, lock file, bundle wizard
+
+- `pywin32` is Windows-only (`sys_platform == "win32"`). `pip install -r requirements.lock` works on Linux and macOS. The pinned set is `requirements.lock`. CI runs `pip-audit` and `tests/test_ready03_bundle.py` on Ubuntu and Windows.
+- Default bind is `127.0.0.1`. `AIRGPT_BIND=0.0.0.0` is the LAN opt-in and prints a warning. The public tunnel does not start unless `AIRGPT_TUNNEL=1` or the host sends `confirm_public: true`. The warning is in the API and the Connected Devices button.
+- `python -m bundle.launch` creates one local service token, stores it in the OS keychain when that works, and writes a mode 0600 file for DMS and OpenVault. The token is never printed. `bundle/docker-compose.yml` binds AirGPT, DMS, and OpenVault to loopback. First-run steps are in `docs/ONBOARDING.md` and `ui/onboarding.html`.
+- A signed EXE is still not download-safe.
+
 ## 2026-11-27 -- oracle close() is strict again; scalar gold is published precision
 
 - `close()` is back to `abs(got - want) <= max(1e-6, abs(want) * 1e-9)`. It no longer rounds either side. An unrounded gap of 2.5e-5 (`42.63464` vs `42.63461538`) fails, and `1000.00004` vs `1000` fails.
@@ -647,6 +741,33 @@ decisions and were not built (PARKING_LOT P14-P19, PR #91 body).
 - `oracle_bench` stamps `ontology_version` into the fingerprint `extra`. The
   n=320 `hybrid_max` score was NOT re-run (FRTR-bench is not in the clone).
 - Research survey and routing: `docs/subagents_findings/2026-11-12_rag-survey-auto-ontology.md`.
+
+## 2026-10-06 -- Guest boundary, phone shell, legal surface, direct model lane (Wave Bound-2)
+
+Founder YES on four lanes after the F91-F103 intake. Five commits on
+`fix/guest-boundary-and-phone-shell`, each verified by a different run than
+the writer, none pushed. Full suite on the combined tree: 989 passed, 8
+skipped, 1 failed (`test_openvault_mesh` live handshake against a running
+OpenVault, unrelated). Baseline before: 705 / 8 / 0.
+
+- EPIC-D10 #71 reopened, S1-02 #77: `/api/export`, `/api/input-notes`,
+  `/api/netie` host-only (prefixes 17 -> 20); licence writes host-only;
+  `/data/` serves a guest only `files/` and `thumbs/`; PATCH runs the same
+  gates as POST; `host_email` hidden from guests on `/api/auth/status`.
+  Before this, any joined guest could download `env.local` and the token and
+  passcode-hash files and start the keystroke recorder.
+- EPIC-D09 #56 reopened, SHELL-04 #78 / SHELL-05 #79: phone layout no longer
+  zero-width at 760px and below; the p2p page no longer writes peer file names
+  through `innerHTML`.
+- EPIC-D12 #80, LEGAL-01..04 #86-#89: `/legal/*` pages, first-run clickwrap
+  with a self-attested 18+ box, links on every page, `privacy.md` rewritten
+  from the code (17 of 30 old claims were false). `legal/VERSION` 0.2.0.
+- EPIC-D13 #81, MODEL-01..04 #82-#85: DeepSeek ids from one constant (docs
+  read 2026-10-06; not called live, no key), reasoner has a 90 s wall-clock
+  deadline and keeps the finished draft, provider errors say what failed.
+- Not done and not authorized: F92b (Host/Origin, CORS, tunnel-host
+  detection), F95-F98, F100-F103, F105 (Google `gemini-2.0-flash` id), F106
+  (behaviours the privacy notice now discloses). See PRD-001 ledger F91-F106.
 
 ## 2026-09-11 -- Connect stays in Settings; LTX2 mock dumps ignored
 
