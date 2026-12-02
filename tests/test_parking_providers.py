@@ -13,6 +13,7 @@ import inspect
 import json
 import os
 import sys
+from pathlib import Path
 import time
 import unittest
 import urllib.error
@@ -101,6 +102,13 @@ class ProviderRecordsTest(unittest.TestCase):
     def test_401_may_say_key_refused_and_403_is_forbidden(self):
         self.assertEqual(ai_engine._failure_reason("HTTP Error 401: Unauthorized"), "key refused")
         self.assertEqual(ai_engine._failure_reason("HTTP Error 403: Forbidden"), "forbidden")
+        self.assertEqual(ai_engine._failure_reason("key refused"), "key refused")
+        self.assertEqual(ai_engine._failure_reason("connection refused"), "unreachable")
+        page = (Path(__file__).resolve().parents[1] / "index.html").read_text(encoding="utf-8")
+        card = page[page.index("function sendFailureCopy"):page.index("function paintSendFailure")]
+        refused_line = card.split("const refused=", 1)[1].split(";", 1)[0]
+        self.assertNotIn("403", refused_line)
+        self.assertNotIn("forbidden", refused_line)
         self.assertNotEqual(ai_engine._failure_reason("HTTP Error 403: Forbidden"), "key refused")
 
         def post(url, headers, body, timeout=12):

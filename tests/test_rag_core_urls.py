@@ -73,16 +73,16 @@ def test_redirect_to_loopback_is_refused(space, monkeypatch):
     import ai_engine
     from rag import ingest
 
-    real = ai_engine._check_public_url
+    real = ai_engine._resolve_public
     first = {"done": False}
 
     def allow_first_hop(u):
         if not first["done"]:  # stand in for a genuinely public first URL
             first["done"] = True
-            return None
+            return "127.0.0.1"
         return real(u)
 
-    monkeypatch.setattr(ai_engine, "_check_public_url", allow_first_hop)
+    monkeypatch.setattr(ai_engine, "_resolve_public", allow_first_hop)
     _H.redirect_to = f"http://127.0.0.1:{port}/secret"
     out = ingest.ingest_urls(sid, [f"http://127.0.0.1:{port}/go"])
     assert out["ok"] is False

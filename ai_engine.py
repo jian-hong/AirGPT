@@ -374,15 +374,27 @@ class _PublicOnlyRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _open_public(req: urllib.request.Request, timeout: float):
-    """Open req after one public-address check, connecting to that address."""
+class _NoPublicRedirect(urllib.request.HTTPRedirectHandler):
+    """Leave the 3xx response with the caller. A crawl decides the next hop itself."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _open_public(req: urllib.request.Request, timeout: float, *, redirects: bool = True):
+    """Open req after one public-address check, connecting to that address.
+
+    `redirects=False` returns a 3xx response instead of following it, so the
+    caller can apply its own hop rules. Either way the socket dials the address
+    already checked and does not look the name up again.
+    """
     _pin_tls.pins = {}
     try:
         opener = urllib.request.build_opener(
             urllib.request.ProxyHandler({}),
             _PinnedHTTPHandler,
             _PinnedHTTPSHandler,
-            _PublicOnlyRedirect,
+            _PublicOnlyRedirect if redirects else _NoPublicRedirect,
         )
         return opener.open(req, timeout=timeout)
     finally:
@@ -821,13 +833,15 @@ _provider_reason: dict[str, str] = {}
 def _failure_reason(err: str) -> str:
     e = (err or "").lower()
     # 403 is forbidden (a disabled API, for example). Do not call it a refused key.
+    # "key refused" is checked before the bare word "refused", which is a connection
+    # failure ("connection refused") and must not rename a rejected key.
     if "403" in e or "forbidden" in e:
         return "forbidden"
-    if any(x in e for x in ("401", "unauthorized", "invalid api", "incorrect api")):
+    if "key refused" in e or any(x in e for x in ("401", "unauthorized", "invalid api", "incorrect api")):
         return "key refused"
     if any(x in e for x in ("429", "rate limit", "rate-limit", "too many", "quota")):
         return "rate limited"
-    if any(x in e for x in ("unreachable", "refused", "timed out", "name or service", "urlopen")):
+    if any(x in e for x in ("unreachable", "connection refused", "timed out", "name or service", "urlopen")):
         return "unreachable"
     return ""
 

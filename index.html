@@ -14833,7 +14833,12 @@ function sendFailureCopy(msg){
   let seen={};try{seen=JSON.parse(localStorage.getItem('airgpt_key_refused')||'{}')||{}}catch(e){}
   const tried=[];
   String(msg||'').replace(/([A-Za-z][\w.\-]*)\(([^()]*)\)/g,(m,l,r)=>{const n=names.find(x=>x[0].test(l));tried.push({name:n?n[1]:l,why:r})});
-  const refused=tried.find(t=>/key refused|\b40[13]\b|unauthori[sz]ed|forbidden|invalid api|incorrect api/i.test(t.why));
+  const blocked=tried.find(t=>/\b403\b|forbidden/i.test(t.why)&&!/key refused/i.test(t.why));
+  if(blocked){
+    const host=isLocalHost();
+    return {title:blocked.name+' refused this request',body:host?'The provider returned forbidden. That is not a rejected key. Check whether that API is enabled.':'The computer running AirGPT got a forbidden response from '+blocked.name+'. Ask its owner to check the provider.',key:false};
+  }
+  const refused=tried.find(t=>/key refused|\b401\b|unauthori[sz]ed|invalid api|incorrect api/i.test(t.why));
   if(refused){seen[refused.name]=Date.now();try{localStorage.setItem('airgpt_key_refused',JSON.stringify(seen))}catch(e){}}
   const held=refused||tried.find(t=>/cooldown/i.test(t.why)&&!/rate limited|unreachable/i.test(t.why)&&Date.now()-(seen[t.name]||0)<300000);   // the server names the reason now; this browser's memory only covers a cooldown it did not explain
   if(held){
@@ -14844,7 +14849,9 @@ function sendFailureCopy(msg){
   if(gone&&!tried.some(t=>/\b429\b|rate.?limit|quota|too many|cooldown(?!, unreachable)/i.test(t.why)))return {title:gone.name+' could not be reached',body:'Check your connection, then try again.'};
   const cooling=tried.find(t=>/\b429\b|rate.?limit|quota|too many|cooldown/i.test(t.why));
   if(cooling)return {title:cooling.name+' is busy',body:'It is limiting requests right now. Wait a minute, then try again.'};
-  if(/No text LLM available|no key|api key|unauthori[sz]ed|\b401\b|\b403\b/i.test(msg))
+  if(/\b403\b|forbidden/i.test(msg))
+    return {title:'The provider refused this request',body:isLocalHost()?'It returned forbidden. That is not a rejected key. Check whether that API is enabled.':'The computer running AirGPT got a forbidden response. Ask its owner to check the provider.',key:false};
+  if(/No text LLM available|no key|api key|unauthori[sz]ed|\b401\b/i.test(msg))
     return {title:'No AI model is ready',body:isLocalHost()?'Add an API key for a provider (Groq, Google, OpenRouter and others have free tiers), or start a local model. Then try again.':'The computer running AirGPT has no AI model ready. Ask its owner to add an API key.',key:isLocalHost()};
   if(/\b429\b|rate.?limit|quota|too many/i.test(msg))
     return {title:'The model is busy',body:'The provider is limiting requests right now. Wait a moment, then try again.'};

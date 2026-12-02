@@ -2345,9 +2345,8 @@ def ingest_urls(space_id: int, urls: list[str], *, force: bool = False, max_byte
             import ai_engine
 
             req = urllib.request.Request(u, headers={"User-Agent": "AirGPT-RAG/1.0"})
-            ai_engine._check_public_url(u)  # noqa: SLF001
-            opener = urllib.request.build_opener(ai_engine._PublicOnlyRedirect)  # noqa: SLF001
-            with opener.open(req, timeout=15) as r:
+            # One public-address check, then the socket dials that address.
+            with ai_engine._open_public(req, 15) as r:  # noqa: SLF001
                 ctype = (r.headers.get("Content-Type") or "").lower()
                 charset = "utf-8"
                 if "charset=" in ctype:
@@ -3000,13 +2999,15 @@ def _crawl_fetch(url: str, *, allow_private: bool, origin: str) -> tuple[str, st
         current = _norm_crawl_url(current)
         if not current or not _same_site(current, origin):
             raise _OffSite(current or url)
-        if not allow_private:
-            ai_engine._check_public_url(current)  # noqa: SLF001
         req = urllib.request.Request(current, headers={"User-Agent": _CRAWL_UA}, method="GET")
         resp = None
         try:
             try:
-                resp = opener.open(req, timeout=15)
+                if allow_private:
+                    resp = opener.open(req, timeout=15)
+                else:
+                    # Dial the address just checked. Do not follow the redirect here.
+                    resp = ai_engine._open_public(req, 15, redirects=False)  # noqa: SLF001
             except urllib.error.HTTPError as exc:
                 resp = exc
                 if exc.code in _REDIRECTS:
