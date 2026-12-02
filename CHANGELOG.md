@@ -2,6 +2,19 @@
 
 Append-only. Never edited, only added to. Newest first.
 
+## 2026-12-02 -- AIRGPT-UI-01: stopped Apps hub cards state why Open is missing (#106)
+
+- A local app that is not running and that AirGPT cannot start no longer
+  shows a greyed Open button whose reason lives only in `title`. The card
+  prints the reason, a Check again button, and a copyable start command
+  when the registry sent `launch_hint`.
+- Local-model Scanning in the effort menu lasts 10 seconds, then says
+  "No local models found. Add a model or check Ollama" with Scan again.
+- `apps_hub.probe` now returns `launch_hint` from `start` or `note`.
+- Playwright: `tests/ui/test_apps_hub_disabled.spec.ts` and
+  `tests/ui/test_apps_hub_disabled.py` against an offline stub. No model
+  call. No CI workflow edits.
+
 ## 2026-11-27 -- oracle close() is strict again; scalar gold is published precision
 
 - `close()` is back to `abs(got - want) <= max(1e-6, abs(want) * 1e-9)`. It no longer rounds either side. An unrounded gap of 2.5e-5 (`42.63464` vs `42.63461538`) fails, and `1000.00004` vs `1000` fails.

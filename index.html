@@ -21,6 +21,7 @@
 <link rel="stylesheet" href="/ui/voice.css"/>
 <link rel="stylesheet" href="/ui/snippets.css"/>
 <link rel="stylesheet" href="/ui/palette.css"/>
+<link rel="stylesheet" href="/ui/blocked-reason.css"/>
 <link rel="preconnect" href="https://fonts.googleapis.com"/>
 <!-- Fonts and maths styling load without blocking: a print-media sheet is not render-blocking and does not hold back the app script; it switches to all when it arrives. A slow or blocked CDN just means system fonts for a while. -->
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" media="print" onload="this.media='all'"/>
@@ -2948,16 +2949,16 @@ body.theme-light #hubMiniCard .btn{padding:3px 9px;font-size:10px;min-height:28p
       <div class="nav-sec-body collapsed" id="navSecAgents" data-nav-sec="agents">
         <div class="sec-morph-inner">
         <div id="navPinnedAgents"></div>
-        <button type="button" class="nav-item" id="navApps" title="Built agents catalog" onclick="showCortexPage()">
+        <button type="button" class="nav-item" id="navApps" title="Built agents catalog" aria-label="Built agents catalog" onclick="showCortexPage()">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h6v6H5zM13 5h6v6h-6zM5 13h6v6H5zM13 13h6v6h-6z"/></svg>
-          Apps
+          Catalog
         </button>
         </div>
       </div>
-      <button type="button" class="nav-label" id="navLabelPlatform" onclick="toggleNavSection('platform')" aria-expanded="false">
-        Platform <span class="chev" id="navChevPlatform">▶</span>
+      <button type="button" class="nav-label" id="navLabelPlatform" onclick="toggleNavSection('platform')" aria-expanded="true">
+        Platform <span class="chev" id="navChevPlatform">▼</span>
       </button>
-      <div class="nav-sec-body collapsed" id="navSecPlatform" data-nav-sec="platform">
+      <div class="nav-sec-body" id="navSecPlatform" data-nav-sec="platform">
         <div class="sec-morph-inner">
         <button type="button" class="nav-item" id="navHub" onclick="showHubPage()">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
@@ -2967,9 +2968,9 @@ body.theme-light #hubMiniCard .btn{padding:3px 9px;font-size:10px;min-height:28p
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h9l3 3v13H6z"/><path d="M9 10h6M9 14h4"/></svg>
           Docs
         </button>
-        <button type="button" class="nav-item" id="navLocalPorts" title="Server ports — OpenVault-checked collisions" onclick="showAppsHubPage()">
+        <button type="button" class="nav-item" id="navLocalPorts" title="Apps hub: local ports" aria-label="Apps" onclick="showAppsHubPage()">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h13"/><circle cx="19" cy="12" r="1.5"/><circle cx="18" cy="18" r="1.5"/></svg>
-          Server
+          Apps
         </button>
         <button type="button" class="nav-item" id="navMarket" onclick="showMarketplacePage()">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v12H4z"/><path d="M8 7V5h8v2"/></svg>
@@ -4410,14 +4411,29 @@ async function openModelMenuFull(){
   const banner=sub?'':`<button type="button" class="dd-banner" onclick="showPricingModal()">✦ Netie Engine — unlock Max dual-brain &amp; cloud models</button>`;
   const tierRow=t=>`<button type="button" data-tier="${t}" class="${!localModelSel&&modelTier===t?'on':''}" onclick="selectAutoTier('${t}')"><strong>${MODEL_TIER_LABELS[t]}</strong><small>${t==='max'?'Full dual-brain reasoner':t==='high'?'Thinking on complex prompts':'Fast answers · no thinking'}</small></button>`;
   menu.innerHTML=banner+`<div class="dd-sec">Auto · Netie Engine</div>`+MODEL_TIERS.slice().reverse().map(tierRow).join('')+
-    `<div class="dd-sec">Local models</div><div id="ddLocalList"><button type="button" disabled><small>Scanning…</small></button></div>`+
+    `<div class="dd-sec">Local models</div><div id="ddLocalList"><button type="button" disabled><span class="ah-spin" data-slot="spinner" role="status" aria-label="Scanning local models"></span><small>Scanning…</small></button></div>`+
     `<button type="button" onclick="$('modelDd')?.classList.remove('open');openModelMarket('')"><strong>⊞ Browse marketplace</strong><small>Open-source models fitted to this device</small></button>`;
   dd.classList.add('open');$('projectDd')?.classList.remove('open');
+  const LOCAL_MODEL_SCAN_MS=10000;
   let items=[];
-  try{const d=await api('/api/marketplace?category=llm').then(r=>r.json());items=(d.items||[]).filter(it=>it.installed||it.detected)}catch(e){}
+  let scanTimedOut=false;
+  try{
+    const ctrl=new AbortController();
+    const t=setTimeout(()=>{scanTimedOut=true;ctrl.abort()},LOCAL_MODEL_SCAN_MS);
+    try{
+      const d=await api('/api/marketplace?category=llm',{signal:ctrl.signal}).then(r=>r.json());
+      items=(d.items||[]).filter(it=>it.installed||it.detected);
+    }finally{clearTimeout(t)}
+  }catch(e){}
   const list=$('ddLocalList');if(!list)return;
-  list.innerHTML=items.length?items.slice(0,8).map(it=>`<button type="button" class="dd-local ${localModelSel===it.id?'on':''}" data-call="selectLocalModel" data-args="${esc(JSON.stringify([it.id,it.name||it.id]))}"><span class="mp-logo">${esc((it.creator&&it.creator.logo)||'•')}</span><span><strong>${esc(it.name||it.id)}</strong><small>${esc(it.est_tps_label||'')}${it.good_for?' · '+esc(it.good_for):''}</small></span></button>`).join('')
-    :`<button type="button" onclick="$('modelDd')?.classList.remove('open');openModelMarket('')"><small>No local models yet — browse marketplace to install one</small></button>`;
+  if(items.length){
+    list.innerHTML=items.slice(0,8).map(it=>`<button type="button" class="dd-local ${localModelSel===it.id?'on':''}" data-call="selectLocalModel" data-args="${esc(JSON.stringify([it.id,it.name||it.id]))}"><span class="mp-logo">${esc((it.creator&&it.creator.logo)||'•')}</span><span><strong>${esc(it.name||it.id)}</strong><small>${esc(it.est_tps_label||'')}${it.good_for?' · '+esc(it.good_for):''}</small></span></button>`).join('');
+    return;
+  }
+  const reason=scanTimedOut
+    ?'No local models found. Add a model or check Ollama'
+    :'No local models yet. Browse the marketplace to install one.';
+  list.innerHTML=`<div class="ah-empty" data-slot="empty"><p class="ah-empty-title">${scanTimedOut?'Scan timed out':'No local models'}</p><p class="ah-blocked-reason">${reason}</p><button type="button" class="btn" data-call="openModelMenuFull">Scan again</button></div>`;
 }
 function showPricingModal(){
   $('modelDd')?.classList.remove('open');
@@ -6177,7 +6193,7 @@ function setGroupBy(mode){
   }
   loadVaultTree();
 }
-let navSecCollapsed=JSON.parse(localStorage.getItem('airgpt_nav_sec')||'{"build":false,"agents":true,"platform":true}');
+let navSecCollapsed=JSON.parse(localStorage.getItem('airgpt_nav_sec')||'{"build":false,"agents":true,"platform":false}');
 function staggerNavSecItems(body){
   if(!body)return;
   body.querySelectorAll('.nav-item').forEach((el,i)=>{
@@ -9189,15 +9205,18 @@ async function showAppsHubPage(quiet){
     const stopBtn=a.managed&&on
       ?`<button type="button" class="btn" data-call="appsHubStop" data-arg="${esc(a.id)}">Stop</button>`:'';
     const openNow=on||a.open==='panel';
+    const blocked=!!a.url&&a.kind!=='self'&&!openNow&&!a.can_start;
     const openBtn=a.url
       ?(a.kind==='self'
         ?`<button type="button" class="btn primary" onclick="window.open(location.origin+'/','_blank','noopener')">Open</button>`
         :(openNow||a.can_start
           ?`<button type="button" class="btn ${on?'primary':''}" data-call="appsHubOpen" data-arg="${esc(a.id)}">${openNow?'Open':'Start & open'}</button>`
-          :`<button type="button" class="btn" disabled title="Not running, and AirGPT cannot start it. Start it yourself, then reload this page.">Open</button>`)):'';
+          :'')):'';
+    const blockedHtml=blocked?appsHubBlockedHtml(a):'';
     return `<div class="apps-hub-card" data-app="${esc(a.id)}">
-      <div class="ah-top"><h4>${esc(a.name||a.id)}</h4><span class="ah-dot ${dot}" title="${esc(st)}"></span></div>
+      <div class="ah-top"><h4>${esc(a.name||a.id)}</h4><span class="ah-badge" data-slot="badge" data-state="${dot||'off'}">${esc(st)}</span><span class="ah-dot ${dot}" title="${esc(st)}"></span></div>
       <div class="ah-port">:${esc(String(a.port))} · ${esc(a.kind||'')} · ${esc(st)}</div>
+      ${blockedHtml}
       <div class="ah-actions">${openBtn||startBtn}${stopBtn||''}</div>
     </div>`;
   }).join('')||'<p class="hint">No apps in registry.</p>';
@@ -9313,6 +9332,22 @@ async function cortexPkgDelete(id){
     toast(r.ok?'Deleted':_explainedToast(r.detail||r.error));
     showAppsHubPage(true);
   }catch(e){toast('Delete failed')}
+}
+function appsHubBlockedHtml(a){
+  const reason='Not running, and AirGPT cannot start it. Start it yourself, then reload this page.';
+  const hint=String(a.launch_hint||'').trim();
+  const cmd=hint
+    ?`<div class="ah-hint"><code class="ah-hint-cmd">${esc(hint)}</code><button type="button" class="btn" data-call="appsHubCopyHint" data-args="${esc(JSON.stringify([hint]))}">Copy command</button></div>`
+    :'';
+  return `<p class="ah-blocked-reason">${reason}</p>${cmd}<div class="ah-actions"><button type="button" class="btn" data-call="showAppsHubPage" data-arg="1">Check again</button></div>`;
+}
+function appsHubCopyHint(text){
+  const s=String(text||'');
+  if(!s)return;
+  const done=()=>toast('Copied the start command');
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(s).then(done).catch(()=>toast('Copy failed: select the command and copy it'));
+  }else toast('Copy failed: select the command and copy it');
 }
 async function appsHubStart(id){
   try{const r=await api('/api/apps/start',{method:'POST',body:JSON.stringify({id})}).then(x=>x.json());

@@ -32,6 +32,24 @@ def test_apps_hub_status():
     assert not st["port_conflicts_in_registry"]
     ids = {a["id"] for a in st["apps"]}
     assert {"airgpt", "dms-v2", "ltx2"} <= ids
+    assert all("launch_hint" in a for a in st["apps"])
+
+
+def test_probe_launch_hint_from_note_when_no_start():
+    import apps_hub
+
+    st = apps_hub.probe(
+        {
+            "id": "ollama",
+            "name": "Ollama",
+            "port": 11434,
+            "url": "http://127.0.0.1:11434",
+            "kind": "detect",
+            "note": "ollama serve",
+        }
+    )
+    assert st["can_start"] is False
+    assert st["launch_hint"] == "ollama serve"
 
 
 def test_ltx2_mock_generate():

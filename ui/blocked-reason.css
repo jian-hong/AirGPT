@@ -1,0 +1,74 @@
+/* Honest blocked / empty controls. Markup pattern ported to plain CSS from
+   Orca menu-item-blocked-reason + badge, and Rakazo empty + spinner
+   (see THIRD_PARTY_NOTICES.md). Written here, not copied from React. */
+
+.ah-blocked-reason{
+  margin:0;
+  font-size:13px;
+  line-height:1.45;
+  color:var(--muted);
+}
+.ah-badge{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  flex-shrink:0;
+  min-height:18px;
+  padding:0 8px;
+  border-radius:999px;
+  border:1px solid var(--line);
+  font-size:11px;
+  font-weight:600;
+  letter-spacing:.02em;
+  color:var(--muted);
+  background:transparent;
+}
+.ah-badge[data-state="live"]{color:#3dd68c;border-color:rgba(61,214,140,.35)}
+.ah-badge[data-state="warn"]{color:#e6b84d;border-color:rgba(230,184,77,.4)}
+.ah-hint{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:8px;
+}
+.ah-hint-cmd{
+  flex:1;
+  min-width:0;
+  font-family:var(--mono,ui-monospace,monospace);
+  font-size:12px;
+  line-height:1.4;
+  padding:8px 10px;
+  border-radius:8px;
+  border:1px solid var(--line);
+  background:var(--surface);
+  color:var(--text);
+  overflow-x:auto;
+  white-space:pre;
+}
+.ah-empty{
+  display:flex;
+  flex-direction:column;
+  align-items:flex-start;
+  gap:8px;
+  padding:8px 4px 4px;
+}
+.ah-empty-title{
+  margin:0;
+  font-size:13px;
+  font-weight:600;
+  color:var(--text);
+}
+.ah-spin{
+  width:14px;
+  height:14px;
+  border:2px solid var(--line);
+  border-top-color:var(--text);
+  border-radius:50%;
+  display:inline-block;
+  vertical-align:middle;
+  margin-right:6px;
+  animation:ah-spin .7s linear infinite;
+}
+@keyframes ah-spin{to{transform:rotate(360deg)}}
+body.theme-light .ah-blocked-reason{color:var(--muted)}
+body.theme-light .ah-hint-cmd{background:#fff}
