@@ -65,9 +65,10 @@ class HubAccessBarHonestyStaticTest(unittest.TestCase):
 
     def test_host_only_prefixes_stay_closed(self):
         self.assertIn("/api/rag", clipdrop._HOST_ONLY_PREFIXES)
-        self.assertEqual(len(clipdrop._HOST_ONLY_PREFIXES), 26)  # + /api/bundle
+        self.assertEqual(len(clipdrop._HOST_ONLY_PREFIXES), 27)  # + /api/push/
         self.assertIn("/api/bundle", clipdrop._HOST_ONLY_PREFIXES)
         self.assertIn("/api/space/", clipdrop._HOST_ONLY_PREFIXES)
+        self.assertIn("/api/push/", clipdrop._HOST_ONLY_PREFIXES)
 
     def test_min_tests_stays_380(self):
         wf = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")

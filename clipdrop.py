@@ -1297,6 +1297,7 @@ _HOST_ONLY_PREFIXES: tuple[str, ...] = (
     "/api/agents",      # exact path too: "/api/agents/" alone left list + create open
     "/api/export",      # whole-PC backup and history export (host only)
     "/api/import",      # restore: replaces the data folder
+    "/api/push/",       # caller-classified waiting/finished titles (host only)
 )
 
 # A machine-level write that only the host may do, while a read stays open (the page
@@ -4885,6 +4886,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/establish":
             return self._handle_establish()
+        if path == "/api/push/pending":
+            import push_notify
+            return self._json(200, push_notify.pending())
         name = device_name_from_ua(ua, ip)
         # Skip SQLite write storm on hot poll + static paths
         if path not in ("/api/wait", "/api/probe", "/api/info", "/api/health", "/healthz", "/health", "/wasm_gate.js", "/manifest.json") and not path.startswith("/OpenIDE/ui/") and not path.startswith("/ui/"):
@@ -6650,6 +6654,15 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/establish":
             return self._handle_establish()
+
+        if path == "/api/push/notify":
+            import push_notify
+            try:
+                data = json.loads(self._body().decode() or "{}")
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                data = None
+            code, out = push_notify.notify(data)
+            return self._json(code, out)
 
         if path == "/api/presence/typing":
             try:

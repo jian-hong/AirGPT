@@ -2,6 +2,18 @@
 
 Append-only. Never edited, only added to. Newest first.
 
+## 2026-12-02 -- AIRGPT-PUSH-16: host notification queue, flag off (#105)
+
+- `POST /api/push/notify` and `GET /api/push/pending` are host-only. The body
+  is metadata: `{"kind":"waiting"}` stores `Waiting on you`, and
+  `{"kind":"finished"}` stores `Agent finished`. Any other field is ignored
+  and is not stored or returned. An unknown kind stores nothing and answers
+  `{sent: false, reason: "unknown_kind"}`.
+- `AIRGPT_PUSH` defaults off. Off, nothing is stored and the call answers
+  `{sent: false, reason: "flag_off"}`. The same kind inside 30 seconds does
+  not store another title. No APNs, FCM, SMTP, or other network send.
+- Tests: `tests/test_push_notify.py`.
+
 ## 2026-12-02 -- AIRGPT-UI-02: one icon per action, no shared hamburger (#107)
 
 - Removed the duplicate top-bar hamburger (`sideToggleTop`). `menu-btn` is

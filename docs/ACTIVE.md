@@ -20,6 +20,13 @@ What exists in this repo and where. Update when structure changes, not when stat
   is `_is_host_request` and needs `_is_trusted_host(Host)`. A new route is
   closed to share guests until it is added to the allow-list. Tests:
   `tests/test_origin_guard.py`, `tests/test_guest_scope.py`.
+- `push_notify.py` -- host queue for an event the caller already classified.
+  `POST /api/push/notify` accepts `{"kind":"waiting"}` or `{"kind":"finished"}`
+  and stores the title `Waiting on you` or `Agent finished`.
+  `GET /api/push/pending` returns those titles. Off unless `AIRGPT_PUSH=1`
+  (`sent` false, `reason` `flag_off`). The same kind inside 30 seconds is not
+  stored again. No network send and no model call. Tests:
+  `tests/test_push_notify.py`.
 - `ui/sanitize.js` -- allow-list HTML cleaner (`AirSanitize.clean`), used when
   DOMPurify is missing. Buttons built from data use `data-call="fn"` with
   `data-arg` / `data-args`, dispatched by one listener in `index.html`
