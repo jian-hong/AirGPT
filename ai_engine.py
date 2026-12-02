@@ -735,13 +735,72 @@ _provider_reason: dict[str, str] = {}
 
 def _failure_reason(err: str) -> str:
     e = (err or "").lower()
-    if any(x in e for x in ("401", "403", "unauthorized", "forbidden", "invalid api", "incorrect api")):
+    # 403 is forbidden (a disabled API, for example). Do not call it a refused key.
+    if "403" in e or "forbidden" in e:
+        return "forbidden"
+    if any(x in e for x in ("401", "unauthorized", "invalid api", "incorrect api")):
         return "key refused"
     if any(x in e for x in ("429", "rate limit", "rate-limit", "too many", "quota")):
         return "rate limited"
     if any(x in e for x in ("unreachable", "refused", "timed out", "name or service", "urlopen")):
         return "unreachable"
     return ""
+
+
+# The chat error string is cut at 280 characters. These rows are not, so a later
+# provider's reason is still there when the summary has already been cut.
+PROVIDER_SUMMARY_CHARS = 280
+_LAST_PROVIDER_ROWS: list[dict] = []
+_LAST_PROVIDER_SUMMARY = ""
+
+
+def _provider_row(item: str) -> dict:
+    """One tried-list entry as name, status, and a short reason."""
+    name, raw = item, ""
+    if "(" in item and item.endswith(")"):
+        name, raw = item.split("(", 1)
+        raw = raw[:-1]
+    why = _failure_reason(raw)
+    low = raw.lower()
+    if why in ("key refused", "forbidden", "rate limited", "unreachable"):
+        status = why
+    elif low.startswith("cooldown"):
+        status = "cooldown"
+        if "forbidden" in low:
+            status = "forbidden"
+        elif "key refused" in low:
+            status = "key refused"
+        elif "rate limited" in low:
+            status = "rate limited"
+    elif "no key" in low:
+        status = "no key"
+    elif low in ("down", "not running") or "unreachable" in low:
+        status = "down"
+    elif raw:
+        status = "error"
+    else:
+        status = "skipped"
+    reason = why or raw
+    if low.startswith("cooldown") and "," in raw:
+        reason = raw.split(",", 1)[1].strip() or reason
+    return {"name": name, "status": status, "reason": (reason or "")[:80]}
+
+
+def _publish_provider_rows(tried: list[str]) -> None:
+    global _LAST_PROVIDER_SUMMARY
+    _LAST_PROVIDER_ROWS[:] = [_provider_row(t) for t in tried]
+    detail = " -> ".join(tried)
+    _LAST_PROVIDER_SUMMARY = detail[:PROVIDER_SUMMARY_CHARS]
+
+
+def last_provider_outcomes() -> list[dict]:
+    """One record per provider from the last cascade: name, status, short reason."""
+    return [dict(r) for r in _LAST_PROVIDER_ROWS]
+
+
+def provider_error_summary() -> str:
+    """The same cascade as one string, cut at PROVIDER_SUMMARY_CHARS."""
+    return _LAST_PROVIDER_SUMMARY
 
 
 def _cooldown_tag(label: str) -> str:
@@ -1226,6 +1285,7 @@ def _standard_llm(
     system = _effective_system(system)
     env = load_env()
     tried: list[str] = []
+    _LAST_PROVIDER_ROWS.clear()
     last_err = ""
     _cloud_cache: list = [None]
 
@@ -1292,6 +1352,7 @@ def _standard_llm(
             continue
         hit = _try_openai(url, key, model, label, timeout=timeout)
         if hit:
+            _publish_provider_rows(tried)
             return hit
 
     # Cloud cascade — order is task-aware (data/routing.json + Hosting primary).
@@ -1496,13 +1557,17 @@ def _standard_llm(
             _set_last_degradation(
                 task=task, chosen=hit[1], preferred=_order, skipped=list(tried)
             )
+            _publish_provider_rows(tried)
             return hit
 
     # Entries that say WHY a provider failed (refused key, busy) go first: the chat error
     # is cut to a fixed length, and the page needs those, not the long "no key" tail.
+    # The full per-provider rows are kept as well (last_provider_outcomes). The summary
+    # string stays cut at PROVIDER_SUMMARY_CHARS, so a later refusal is not lost with it.
     _why = ("key refused", "cooldown", "401", "403", "429", "unauthorized", "forbidden", "invalid api", "rate limit")
     tried.sort(key=lambda t: 0 if any(w in t.lower() for w in _why) else 1)
     detail = " -> ".join(tried)
+    _publish_provider_rows(tried)
     raise RuntimeError(f"No text LLM available ({detail})" + (f": {last_err}" if last_err else ""))
 
 
@@ -2500,9 +2565,15 @@ def chat_text_stream(
             for chunk in _chunk_text(full):
                 yield {"type": "token", "text": chunk}
     except Exception as e:
-        # ASCII-only error for Windows consoles / SSE safety
+        # ASCII-only error for Windows consoles / SSE safety.
+        # `summary` is the 280-character cut. `providers` keeps every reason.
         msg = str(e).encode("ascii", "replace").decode("ascii")[:1200]
-        yield {"type": "error", "text": f"Model failed - tried Groq/DeepSeek/Google/OpenRouter: {msg}"}
+        yield {
+            "type": "error",
+            "text": f"Model failed - tried Groq/DeepSeek/Google/OpenRouter: {msg}",
+            "summary": provider_error_summary(),
+            "providers": last_provider_outcomes(),
+        }
         return
     full = _finalize_answer(full)
     done = {"type": "done", "analysis": full, "model": model, "model_tier": tier}

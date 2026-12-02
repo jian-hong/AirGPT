@@ -12,6 +12,28 @@ from __future__ import annotations
 
 from typing import Any
 
+
+def _match_page_copy(text: str) -> str:
+    """The page says OpenFree and OpenVault. Do not show FreeRouter or a D:\\ path."""
+    t = str(text or "")
+    t = t.replace("FreeRouter (was OpenFree)", "OpenFree").replace("FreeRouter", "OpenFree")
+    t = t.replace(" (D:\\OpenVault)", "").replace("(D:\\OpenVault)", "")
+    t = t.replace("Repo: D:\\OpenVault.", "").replace("Repo: D:\\OpenVault", "")
+    t = t.replace("file:///D:/OpenVault/OpenMW/openmw/openvault/ship/openship.py", "http://127.0.0.1:5000")
+    t = t.replace("file:///D:/OpenVault/README.md", "http://127.0.0.1:5000")
+    return t
+
+
+def _page_provider(provider: dict[str, Any]) -> dict[str, Any]:
+    out = dict(provider)
+    for key in ("label", "brand", "free_note", "signup", "hint"):
+        if isinstance(out.get(key), str):
+            out[key] = _match_page_copy(out[key])
+    steps = out.get("steps")
+    if isinstance(steps, list):
+        out["steps"] = [_match_page_copy(s) if isinstance(s, str) else s for s in steps]
+    return out
+
 # ---- provider registry -----------------------------------------------------
 # group: "official" | "cloud" | "local" | "gateway"
 PROVIDERS: tuple[dict[str, Any], ...] = (
@@ -43,17 +65,17 @@ PROVIDERS: tuple[dict[str, Any], ...] = (
         ],
     },
     {
-        "id": "omniroute", "label": "FreeRouter", "group": "gateway",
+        "id": "omniroute", "label": "OpenFree", "group": "gateway",
         "env_key": "OMNIROUTE_API_KEY", "alt_env_keys": [],
         "console": "https://github.com/diegosouzapw/OmniRoute",
         "signup": "https://github.com/diegosouzapw/OmniRoute",
         "prefix": "",
-        "brand": "FreeRouter",
-        "free_note": "FreeRouter (was OpenFree) — our free gateway. One tap enables automatic fallback — no paste required. Capacity via OpenVault routing; Cortex Engine covers local models. Free build ships with OpenShip.",
+        "brand": "OpenFree",
+        "free_note": "OpenFree — our free gateway. One tap enables automatic fallback — no paste required. Capacity via OpenVault routing; Cortex Engine covers local models. Free build ships with OpenShip.",
         "steps": [
-            "Tap Enable FreeRouter · auto fallback",
+            "Tap Enable OpenFree · auto fallback",
             "AirGPT turns on the free gateway path (no key paste)",
-            "Bundled FreeRouter install + liquid-glass UI ships as an app feature",
+            "Bundled OpenFree install + liquid-glass UI ships as an app feature",
             "Fallback runs before paid cloud when enabled; custody SoT is OpenVault",
         ],
         "base_url_env": "OMNIROUTE_BASE_URL",
@@ -201,7 +223,7 @@ PROVIDERS: tuple[dict[str, Any], ...] = (
         "id": "openship", "label": "OpenShip (OpenVault)", "group": "deploy",
         "env_key": "OPENSHIP_API_TOKEN", "alt_env_keys": [],
         "console": "http://127.0.0.1:5000",
-        "signup": "file:///D:/OpenVault/OpenMW/openmw/openvault/ship/openship.py",
+        "signup": "http://127.0.0.1:5000",
         "prefix": "",
         "brand": "OpenShip",
         "base_url_env": "OPENSHIP_URL",
@@ -214,15 +236,15 @@ PROVIDERS: tuple[dict[str, Any], ...] = (
         ],
     },
     {
-        "id": "openvault_mesh", "label": "OpenVault (D:\\OpenVault)", "group": "gateway",
+        "id": "openvault_mesh", "label": "OpenVault", "group": "gateway",
         "env_key": "OPENVAULT_URL", "alt_env_keys": [],
         "console": "http://127.0.0.1:5000/#mesh",
-        "signup": "file:///D:/OpenVault/README.md",
+        "signup": "http://127.0.0.1:5000",
         "prefix": "",
         "brand": "OpenVault",
         "base_url_env": "OPENVAULT_URL",
         "default_base": "http://127.0.0.1:5000",
-        "free_note": "Local OpenVault mesh (keys + FreeRouter routing + OpenIDE handshake). Repo: D:\\OpenVault. One tap Connect from OpenIDE Keys.",
+        "free_note": "Local OpenVault mesh (keys + OpenFree routing + OpenIDE handshake). One tap Connect from OpenIDE Keys.",
         "steps": [
             "Keep OpenVault console on http://127.0.0.1:5000",
             "In OpenIDE tap Keys → Connect OpenVault (or POST /api/openvault/connect)",
@@ -279,15 +301,16 @@ def snapshot(include_status: bool = True) -> dict[str, Any]:
             for p in ov["providers"]:
                 if p.get("id") in _local_hidden:
                     p["ui_hidden"] = True
+            ov["providers"] = [_page_provider(p) for p in ov["providers"]]
             for p in PROVIDERS:
                 if p["id"] in ov_ids or p.get("ui_hidden"):
                     continue
                 masked = configured.get(p["env_key"], "")
-                ov["providers"].append({**p, "configured": bool(masked), "masked": masked})
+                ov["providers"].append(_page_provider({**p, "configured": bool(masked), "masked": masked}))
             ov.setdefault("save_endpoint", "/api/settings")
             ov["save_endpoint"] = "/api/settings"  # AirGPT proxies → OpenVault
             ov["product_name"] = "OpenVault Key Vault"
-            ov["policy"] = (
+            ov["policy"] = _match_page_copy(
                 "OpenVault Key Vault — keys live in OpenVault; AirGPT links and caches. "
                 "Open Free gateway + OpenShip deploy tokens also store there. "
                 "Account signup stays a human step."
@@ -324,13 +347,13 @@ def snapshot(include_status: bool = True) -> dict[str, Any]:
                 ready = bool(base)
         else:
             ready = bool(masked)
-        entry = {**p, "configured": ready, "masked": masked}
+        entry = _page_provider({**p, "configured": ready, "masked": masked})
         providers.append(entry)
     return {
         "providers": providers,
         "policy": "OpenVault Key Vault — one place for keys (OpenVault SoT). "
                   "Offline fallback reads local env.local cache only. "
-                  "Missing paid keys fall back to FreeRouter → free-tier cloud.",
+                  "Missing paid keys fall back to OpenFree, then free-tier cloud.",
         "product_name": "OpenVault Key Vault",
         "save_endpoint": "/api/settings",
         "source": "local_cache",
@@ -369,7 +392,7 @@ def ready_for_backend(backend: str = "local") -> dict[str, Any]:
         "ok": ok,
         "backend": backend,
         "need": "any free-tier or local key",
-        "hint": "Open Key Vault — enable FreeRouter, or paste Groq/OpenRouter/Gemini.",
+        "hint": "Open Key Vault — enable OpenFree, or paste Groq/OpenRouter/Gemini.",
         "providers": snap["providers"],
         "free_fallback_order": snap["free_fallback_order"],
         "usable_count": len(usable),

@@ -4909,7 +4909,10 @@ function openSkuSettings(){
 const _bannerGone={};   // the close still works when the browser refuses to store anything (private mode)
 function dismissBanner(which){
   _bannerGone[which]=1;
-  try{localStorage.setItem('banner_dismiss_'+which,'1')}catch(e){}
+  try{
+    localStorage.setItem('banner_dismiss_'+which,'1');
+    if(which==='pay')localStorage.setItem('banner_dismiss_pay_user','1');
+  }catch(e){}
   const map={lan:'lanBanner',net:'netBanner',pay:'paywallBanner'};
   const el=$(map[which]);
   if(!el)return;
@@ -4919,15 +4922,22 @@ function dismissBanner(which){
     el.classList.remove('show','dismissing');
   },340);
 }
-function bannerAllowed(which){if(_bannerGone[which])return false;try{return localStorage.getItem('banner_dismiss_'+which)!=='1'}catch(e){return true}}
+function planBannerHidden(dismissed,userDismissed){return dismissed==='1'&&userDismissed==='1'}
+function bannerAllowed(which){
+  if(_bannerGone[which])return false;
+  try{
+    if(which==='pay')return !planBannerHidden(localStorage.getItem('banner_dismiss_pay'),localStorage.getItem('banner_dismiss_pay_user'));
+    return localStorage.getItem('banner_dismiss_'+which)!=='1';
+  }catch(e){return true}
+}
 function markHadSession(){
   if(localStorage.getItem('airgpt_had_session')!=='1')localStorage.setItem('airgpt_had_session','1');
 }
 function initBannerPrefs(){
-  if(localStorage.getItem('airgpt_had_session')==='1'&&localStorage.getItem('banner_dismiss_pay')===null){
-    localStorage.setItem('banner_dismiss_pay','1');
-    $('paywallBanner')?.classList.add('dismissed');
-  }
+  // A chat session is not a dismissal. The plan banner comes back until its close button.
+  var dismissed=null,userDismissed=null;
+  try{dismissed=localStorage.getItem('banner_dismiss_pay');userDismissed=localStorage.getItem('banner_dismiss_pay_user')}catch(e){}
+  if(planBannerHidden(dismissed,userDismissed))$('paywallBanner')?.classList.add('dismissed');
 }
 function updateSkuChip(d){
   const biz=!!(d&&(d.business_features||d.sku==='business'));
@@ -6605,7 +6615,8 @@ function drainMessageQueue(){
   if(aiPending||sendInFlight||!messageQueue.length)return;
   const next=messageQueue.shift();
   updateQueueHint();
-  if(next&&next.text)send(next.text);
+  // A queued line is a new question. It must not go through the edit send path.
+  if(next&&next.text)send({queued:true,text:next.text,ids:next.ids||[]});
 }
 // The turn that held the queue is over. If it worked, send the next line; if it did not,
 // give the waiting lines back in the box rather than send them behind a failure.
@@ -6613,10 +6624,12 @@ function settleQueue(ok){
   if(!messageQueue.length)return;
   if(ok){setTimeout(drainMessageQueue,0);return}
   const back=messageQueue.map(q=>q.text);
+  const ids=messageQueue.reduce(function(a,q){return a.concat(q.ids||[])},[]);
   messageQueue=[];updateQueueHint();
   // A failed Edit has its text and chip back in the box. Waiting lines are new questions: they
   // must not ride on that edit (Enter would replace the old question with both texts mixed).
   if(typeof editingMsgId!=='undefined'&&editingMsgId)clearEdit();
+  if(ids.length)retryIds=ids.concat(retryIds||[]);
   const inp=$('input');
   if(inp){
     inp.value=[...back,inp.value.trim()].filter(Boolean).join('\n\n');
@@ -16241,21 +16254,27 @@ function updateQueueHint(){
       messageQueue.splice(+b.dataset.qi,1);updateQueueHint();
     });
   }
-  if(h)h.innerHTML=messageQueue.map((q,i)=>`<span class="queue-chip"><span class="queue-chip-text">Will send when the reply finishes: ${esc(q.text.length>50?q.text.slice(0,50)+'…':q.text)}</span><button type="button" data-qi="${i}" aria-label="Remove this waiting message" title="Remove">×</button></span>`).join('');
+  if(h)h.innerHTML=messageQueue.map((q,i)=>{
+    const fileNote=q.ids&&q.ids.length?` · ${q.ids.length} file${q.ids.length>1?'s':''}`:'';
+    return `<span class="queue-chip"><span class="queue-chip-text">Will send when the reply finishes: ${esc(q.text.length>50?q.text.slice(0,50)+'…':q.text)}${fileNote}</span><button type="button" data-qi="${i}" aria-label="Remove this waiting message" title="Remove">×</button></span>`;
+  }).join('');
 }
 // Waiting messages live in memory only. If the page is closed or reloaded with some
 // still waiting, keep them and hand them back in the box next time, with a word about it.
 window.addEventListener('pagehide',()=>{
-  try{if(messageQueue.length)localStorage.setItem('airgpt.unsentQueue',JSON.stringify(messageQueue.map(q=>q.text)))}catch(e){}
+  try{if(messageQueue.length)localStorage.setItem('airgpt.unsentQueue',JSON.stringify(messageQueue.map(q=>({text:q.text,ids:q.ids||[]}))))}catch(e){}
 });
 setTimeout(()=>{
   try{
     const raw=localStorage.getItem('airgpt.unsentQueue');if(!raw)return;
     localStorage.removeItem('airgpt.unsentQueue');
-    const back=(JSON.parse(raw)||[]).filter(t=>typeof t==='string'&&t.trim());
-    if(!back.length)return;
-    restoreUnsentText(back.join('\n\n'));
-    toast(back.length>1?'Your waiting messages were not sent before the page closed. They are back in the box.':'Your waiting message was not sent before the page closed. It is back in the box.');
+    const parsed=JSON.parse(raw)||[];
+    const items=parsed.map(function(x){return typeof x==='string'?{text:x,ids:[]}:x}).filter(function(x){return x&&typeof x.text==='string'&&x.text.trim()});
+    if(!items.length)return;
+    const ids=items.reduce(function(a,x){return a.concat((x.ids||[]).filter(function(n){return typeof n==='number'}))},[]);
+    restoreUnsentText(items.map(function(x){return x.text}).join('\n\n'));
+    if(ids.length)retryIds=ids.concat(retryIds||[]);
+    toast(items.length>1?'Your waiting messages were not sent before the page closed. They are back in the box.':'Your waiting message was not sent before the page closed. It is back in the box.');
   }catch(e){}
 },2500);
 // The last turn of the open chat: its question row and the reply under it.
@@ -16345,13 +16364,14 @@ async function ensureChatSession(){
 }
 // Text of the send in flight. If the send fails, the text goes back in the box instead of vanishing.
 let _unsentText='';
-function restoreUnsentText(){
+function restoreUnsentText(text){
   const el=$('input');
-  if(el&&_unsentText&&!el.value){el.value=_unsentText;try{autoGrowInput();updateSendVisibility()}catch(e){}}
+  const v=(typeof text==='string'&&text)?text:_unsentText;
+  if(el&&v&&!el.value){el.value=v;try{autoGrowInput();updateSendVisibility()}catch(e){}}
 }
 async function send(forced){
   // `forced` is a queued line being sent for the box: it never touches what is typed now.
-  const queued=(typeof forced==='string');
+  const queued=(typeof forced==='string')||!!(forced&&forced.queued);
   const k=draftKey(),wasRetry=_retrySend;
   _unsentText=queued?'':($('input')?.value||'');
   try{return await _sendInner(forced)}
@@ -16370,15 +16390,24 @@ async function send(forced){
 }
 async function _sendInner(forced){
   const retrying=_retrySend;_retrySend=false;
-  const el=(typeof forced==='string')?{value:forced}:$('input');
+  const queuedItem=(forced&&typeof forced==='object'&&forced.queued)?forced:null;
+  const el=queuedItem?{value:String(queuedItem.text||'')}:((typeof forced==='string')?{value:forced}:$('input'));
   let text=(el?.value||'').trim();
-  const hasFiles=stagedFiles.length>0;
+  const hasFiles=!queuedItem&&stagedFiles.length>0;
   if(!text&&!hasFiles&&!contextIds.length)return;
-  // A reply is still coming: hold the line (and keep it in order) until it ends.
-  if(aiMode&&(aiPending||sendInFlight)&&text&&!hasFiles&&sideView!=='cortex'&&!/^[\/@]/.test(text)){
-    if(editingMsgId&&typeof forced!=='string'){toast('Wait for the reply to finish, then send your edit.');return}
-    messageQueue.push({text,gen:sessionGen});
-    if(typeof forced!=='string'&&el)el.value='';
+  // A reply is still coming: hold the line (and the files staged with it) until it ends.
+  if(aiMode&&(aiPending||sendInFlight)&&text&&sideView!=='cortex'&&!/^[\/@]/.test(text)){
+    if(!queuedItem&&editingMsgId&&typeof forced!=='string'){toast('Wait for the reply to finish, then send your edit.');return}
+    let ids=queuedItem?[...(queuedItem.ids||[])]:[];
+    if(hasFiles){
+      const files=[...stagedFiles];
+      stagedFiles.forEach(f=>{if(f&&f._previewUrl){try{URL.revokeObjectURL(f._previewUrl)}catch(e){}}});
+      stagedFiles=[];
+      renderStageBar();
+      ids=ids.concat((await sendFiles(files)).ids||[]);
+    }
+    messageQueue.push({text,gen:sessionGen,ids});
+    if(!queuedItem&&typeof forced!=='string'&&el)el.value='';
     try{autoGrowInput();updateSendVisibility()}catch(e){}
     toast('Will send when the reply finishes');
     updateQueueHint();
@@ -16474,14 +16503,19 @@ async function _sendInner(forced){
   // Files travel with the turn: a retried send brings the ones it had, and an edit that
   // failed after its new file was uploaded brings that file again.
   // A queued line is always a new question: it never inherits an edit or a retry.
-  const queuedLine=(typeof forced==='string')&&!retrying;
-  if(!queuedLine&&retryIds.length){attachIds=[...retryIds,...attachIds];retryIds=[]}
+  // A queue drain and an edit once shared this path, and the waiting line replaced an answered turn.
+  const queuedLine=!!queuedItem||((typeof forced==='string')&&!retrying);
+  if(queuedLine){
+    const qids=(queuedItem&&queuedItem.ids)||[];
+    if(qids.length)attachIds=qids.map(function(n){return +n}).filter(function(n){return n>0}).concat(attachIds);
+  }else if(retryIds.length){attachIds=[...retryIds,...attachIds];retryIds=[]}
   const editSess=editingSession,editCarry=editCarryIds;
   if(!queuedLine&&editingMsgId&&editSess===currentSession&&!replyContext&&!contextIds.length&&editCarry.length)attachIds=[...editCarry,...attachIds];
   // Manual mode stays Manual — only AI when toggle is on
   if(aiMode){
     if(info.online===false&&!info.has_ai_keys){restoreUnsentText();toast('AI needs internet or API keys in Settings');return}
     const extra={};
+    // Queued lines stay new questions. Only a real edit sets replace_msg_id.
     if(!queuedLine&&editingMsgId&&editingSession===currentSession&&!replyContext&&!contextIds.length)extra.replace_msg_id=editingMsgId;
     if(!queuedLine)clearEdit();
     if(replyContext){
@@ -16778,7 +16812,14 @@ if($('camIn'))$('camIn').onchange=e=>{
   if(onPhone){sendFiles([...e.target.files]);e.target.value='';return}
   stageFiles([...e.target.files]);e.target.value='';
 };
-$('input').onkeydown=e=>{if(enterSends(e)){e.preventDefault();send()}};
+$('input').onkeydown=e=>{
+  if(enterSends(e)){e.preventDefault();send();return}
+  // Empty composer: ArrowUp edits the last question. Fork is still the branch.
+  if(e.key==='ArrowUp'&&!e.shiftKey&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!imeBusy(e)&&!(($('input').value||'').trim())){
+    e.preventDefault();
+    editLastUser();
+  }
+};
 $('input').setAttribute('enterkeyhint',coarsePointer()?'enter':'send');
 wireComposerAutocomplete($('input'),{});
 $('input').addEventListener('input',()=>{autoGrowInput();updateSendVisibility();saveComposerDraft()});

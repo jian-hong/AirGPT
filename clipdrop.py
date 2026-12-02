@@ -652,6 +652,37 @@ def _attachment_files(ids, allowed_sessions) -> list[dict]:
 # Running chat streams by id, so the Stop button can reach the one it started.
 _chat_streams: dict[str, dict] = {}
 _chat_streams_lock = threading.Lock()
+# One generation per chat. A second plain send waits. An edit does not.
+_chat_gen_guard = threading.Lock()
+_chat_gen_locks: dict[int, threading.Lock] = {}
+_pending_plain_sends: dict[int, list] = {}
+
+
+def _chat_generation_lock(session_id: int) -> threading.Lock:
+    with _chat_gen_guard:
+        lk = _chat_gen_locks.get(session_id)
+        if lk is None:
+            lk = threading.Lock()
+            _chat_gen_locks[session_id] = lk
+        return lk
+
+
+def _wait_plain_turn(session_id: int, payload: dict) -> threading.Lock:
+    """Store a plain send and take the chat lock when the current generation ends.
+
+    The payload is a new question (replace_msg_id is 0). It must not run beside the
+    generation already in this chat, and it must not be applied as an edit of it.
+    """
+    payload = dict(payload)
+    payload["_token"] = uuid.uuid4().hex
+    lk = _chat_generation_lock(session_id)
+    with _chat_gen_guard:
+        _pending_plain_sends.setdefault(session_id, []).append(payload)
+    lk.acquire()
+    with _chat_gen_guard:
+        q = _pending_plain_sends.get(session_id) or []
+        _pending_plain_sends[session_id] = [p for p in q if p.get("_token") != payload["_token"]]
+    return lk
 
 
 def _generating_sessions(only: int | None = None) -> dict[int, float]:
@@ -725,6 +756,30 @@ def _left_out_note(left_out, allowed_sessions, sent=()) -> str:
     if not names:
         return ""
     return "Only 12 files can go with one question. These were left out: " + ", ".join(names) + ".\n\n"
+
+
+def _drop_failed_edit_files(session_id: int, question_id: int, request_ids) -> None:
+    """A failed edit must not leave the file it just attached.
+
+    That row sits after the old answer, so a reload no longer offers Edit and
+    Try again on the old question. Files the old question already had stay.
+    """
+    if not (session_id and question_id):
+        return
+    old = set(_turn_file_ids(session_id, question_id))
+    changed = False
+    for fid in _clean_attach_ids(request_ids, None):
+        if fid in old:
+            continue
+        row = db.get_message(fid)
+        if not row or row.get("kind") != "file":
+            continue
+        if int(row.get("session_id") or 0) != int(session_id):
+            continue
+        db.delete_message(fid)
+        changed = True
+    if changed:
+        bump_sync()
 
 
 def _turn_file_ids(session_id: int, user_msg_id: int) -> list[int]:
@@ -4336,13 +4391,32 @@ class Handler(BaseHTTPRequestHandler):
         turn_note = ""
         stored_tail: list[int] = []
         claimed_id, claimed_abort = uuid.uuid4().hex, threading.Event()  # the claim made above, reused as the stream
+        held_gen = None
+
+        def _drop_gate() -> None:
+            nonlocal held_gen
+            lk = held_gen
+            held_gen = None
+            if lk is not None:
+                lk.release()
+
         if regen_id or replace_id:
             turn_sid = int(data.get("session_id", 0) or 0)
             # The server is the only place that knows a reply is being written: two tabs
             # (or a tab and a phone) must not both change the same turn.
             # Check and claim in one step: two requests at the same instant must not both pass.
+            if turn_sid:
+                held_gen = _chat_generation_lock(turn_sid)
+                if not held_gen.acquire(blocking=False):
+                    held_gen = None
+                    if replace_id:
+                        _drop_failed_edit_files(turn_sid, replace_id, data.get("attachment_ids"))
+                    return self._json(409, {"error": "AirGPT is still answering in this chat. Wait for it or press Stop."})
             with _chat_streams_lock:
                 if turn_sid and any(int(r.get("session_id") or 0) == turn_sid for r in _chat_streams.values()):
+                    _drop_gate()
+                    if replace_id:
+                        _drop_failed_edit_files(turn_sid, replace_id, data.get("attachment_ids"))
                     return self._json(409, {"error": "AirGPT is still answering in this chat. Wait for it or press Stop."})
                 if turn_sid:
                     _chat_streams[claimed_id] = {"abort": claimed_abort, "session_id": turn_sid, "started": time.time()}
@@ -4351,11 +4425,24 @@ class Handler(BaseHTTPRequestHandler):
                 turn_sid, regen_id or replace_id, data.get("attachment_ids")
             )
             if turn_err:
+                with _chat_streams_lock:
+                    _chat_streams.pop(claimed_id, None)
+                if claimed_id in self._stream_ids:
+                    self._stream_ids.remove(claimed_id)
+                _drop_gate()
+                if replace_id:
+                    _drop_failed_edit_files(turn_sid, replace_id, data.get("attachment_ids"))
                 return self._json(409, {"error": turn_err})
             turn_files = _turn_file_ids(turn_sid, int(turn_user["id"]))  # the question's own files go again
             if regen_id:
                 text = str(turn_user.get("text") or "").strip()
         if not text:
+            if regen_id or replace_id:
+                with _chat_streams_lock:
+                    _chat_streams.pop(claimed_id, None)
+                if claimed_id in self._stream_ids:
+                    self._stream_ids.remove(claimed_id)
+            _drop_gate()
             return self._json(400, {"error": "text required"})
 
         mode = str(data.get("mode", "general"))
@@ -4416,6 +4503,16 @@ class Handler(BaseHTTPRequestHandler):
                 cat = db.MODE_TO_CATEGORY.get(mode, "general")
                 sess = db.create_session("New chat", capture_type="ai", category=cat)
                 session_id = sess["id"]
+
+        # A second plain send waits here. It is stored, then sent as a new question
+        # after this chat's current generation. It does not run beside it, and it
+        # does not read replace_msg_id (that shared path deleted an answered turn).
+        if session_id and not (regen_id or replace_id):
+            held_gen = _wait_plain_turn(session_id, {
+                "text": text,
+                "attachment_ids": _clean_attach_ids(data.get("attachment_ids"), None),
+                "replace_msg_id": 0,
+            })
 
         def _drop_old_turn() -> None:
             """The new answer (or a stopped part of it) is saved: only now does the old
@@ -4492,10 +4589,13 @@ class Handler(BaseHTTPRequestHandler):
 
         def _undo_edit() -> None:
             """The edit produced no saved text: the old question and answer stay, and the
-            edited copy of the question must not be left behind as a duplicate."""
+            edited copy of the question must not be left behind as a duplicate.
+            A file attached for this edit goes too, or a reload hides Edit and Try again."""
             if replace_id and user_msg:
                 db.delete_message(int(user_msg["id"]))
                 bump_sync()
+            if replace_id:
+                _drop_failed_edit_files(session_id, replace_id, data.get("attachment_ids"))
 
         event_q: queue.Queue = queue.Queue()
         done_ev: dict = {"analysis": "", "model": "", "error": "", "trace": None, "partial": ""}
@@ -4620,6 +4720,7 @@ class Handler(BaseHTTPRequestHandler):
             if not stop_ev.get("saved"):
                 _undo_edit()
             _release()
+            _drop_gate()
             self._sse_send(stop_ev)
             self._sse_end()
             return
@@ -4660,6 +4761,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             _undo_edit()
         _release()
+        _drop_gate()
         if held_final and not client_gone:
             self._sse_send(held_final)
         elif done_ev.get("error") and not held_final:
