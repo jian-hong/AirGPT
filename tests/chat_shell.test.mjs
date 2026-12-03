@@ -11,6 +11,13 @@ import fs from "node:fs";
 import vm from "node:vm";
 
 const html = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
+// AIRGPT-UI-03 (#108) moved every style rule out of index.html into ui/*.css. Style
+// assertions read the stylesheet that holds the rule; markup and script stay on html.
+const baseCss = fs.readFileSync(new URL("../ui/base.css", import.meta.url), "utf8");
+
+test("index.html links ui/base.css, so the style checks below reach the page", () => {
+  assert.match(html, /<link rel="stylesheet" href="\/ui\/base\.css"\/>/);
+});
 
 /** Source of one top-level function, found by name and cut at its closing brace. */
 function grab(name) {
@@ -206,7 +213,7 @@ test("a dropped connection never offers Try again (the reply is still coming)", 
 });
 
 test("the failure card is styled", () => {
-  for (const sel of [".send-fail{", ".send-fail-head{", ".send-fail-ico{", ".send-fail-acts{"]) assert.ok(html.includes(sel), sel);
+  for (const sel of [".send-fail{", ".send-fail-head{", ".send-fail-ico{", ".send-fail-acts{"]) assert.ok(baseCss.includes(sel), sel);
 });
 
 test("Escape closes Settings only when nothing is open on top of it", () => {
@@ -229,11 +236,11 @@ test("a failed reply says what to do next in plain words", () => {
 
 test("user messages render Markdown without a blank trailing line", () => {
   assert.ok(html.includes('inner=`<div class="user-md">${renderMd(m.text)}</div>`'));
-  assert.match(html, /\.user-md\{white-space:normal\}/);
+  assert.match(baseCss, /\.user-md\{white-space:normal\}/);
 });
 
 test("a hidden toast is moved up by its own height, not a fixed 80px", () => {
-  assert.match(html, /\.toast\{[^}]*translateY\(calc\(-100% - 24px\)\)/);
+  assert.match(baseCss, /\.toast\{[^}]*translateY\(calc\(-100% - 24px\)\)/);
 });
 
 test("code blocks name their language", () => {

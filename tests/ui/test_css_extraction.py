@@ -123,7 +123,7 @@ def _git_show(ref: str) -> str | None:
 
 
 def base_index() -> str:
-    for ref in ("origin/cursor/scale-integrate-aa91", "cursor/scale-integrate-aa91"):
+    for ref in ("767a79a1083257bf4ab3cdaec35d8b87201bd7a6",):
         text = _git_show(ref)
         if text and "<style" in text.lower():
             return text
