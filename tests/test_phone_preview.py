@@ -5,6 +5,7 @@ guest-scope harness so the token, share-scope and passcode gates are the real on
 """
 from __future__ import annotations
 
+import json
 import os
 import stat
 import sys
@@ -142,8 +143,11 @@ class DataHandlerTests(GuestScopeBase):
         for bad in ("../auth_tokens.json", "..%2Fauth_tokens.json", "%2e%2e/auth_tokens.json"):
             st, _, b = self.get(bad, "bytes=0-5")
             self.assertIn(st, (400, 404), bad)
-        st, _, _ = self.get("auth_tokens.json", "bytes=0-5", tok=self.joined, remote=True)
-        self.assertEqual(st, 404)
+        # S1-02 (#77): a joined guest is refused a credential file with 403 "host only",
+        # decided before the existence check so the answer is no existence oracle.
+        st, _, b = self.get("auth_tokens.json", "bytes=0-5", tok=self.joined, remote=True)
+        self.assertEqual(st, 403)
+        self.assertEqual(json.loads(b)["error"], "host only")
 
     def test_html_stays_attachment(self):
         st, h, _ = self.get(self.html_a["filepath"], "bytes=0-4")
