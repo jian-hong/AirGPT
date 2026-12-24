@@ -88,13 +88,20 @@ class FilesTravelWithTheTurn(SeamsBase):
         self.post("/api/chat/stream", {"session_id": a, "text": "fresh", "attachment_ids": [theirs["id"]]})
         self.assertEqual(self.names(self.calls[1]), [])
 
-    def test_a_file_row_that_is_not_one_of_this_requests_ids_still_blocks_the_edit(self):
+    def test_a_file_row_that_is_not_one_of_this_requests_ids_goes_with_the_older_version(self):
         sid = self.new_chat()
         u, _ = self.turn(sid)
         self.file_row(sid, "later.txt", "uploaded after, not named in the request")
-        code, _, out = self.post("/api/chat/stream", {"session_id": sid, "text": "edited", "replace_msg_id": u["id"]})
+        code, _, out = self.post("/api/chat/stream", {"session_id": sid, "text": "again", "regenerate_msg_id": u["id"]})
         self.assertEqual(code, 409)
         self.assertIn("last question", out["error"])
+        code, _, out = self.post("/api/chat/stream", {"session_id": sid, "text": "edited", "replace_msg_id": u["id"]})
+        self.assertEqual(code, 200)
+        self.assertNotIn("later.txt", [m.get("filename") for m in self.rows(sid)])
+        import chat_versions
+
+        self.assertTrue(chat_versions.show(sid, 0, 1))
+        self.assertIn("later.txt", [m.get("filename") for m in self.rows(sid)], "the file is kept, not lost")
 
 
 class TurnFileEdges(SeamsBase):

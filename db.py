@@ -930,7 +930,7 @@ def search_messages_and_sessions(query: str = "", date_filter: str = "", limit: 
             msg_sql = (
                 "SELECT m.*, s.title as session_title FROM messages m "
                 "LEFT JOIN chat_sessions s ON s.id = m.session_id "
-                f"WHERE ({msg_clauses})"
+                f"WHERE COALESCE(m.session_id,0)>=0 AND ({msg_clauses})"
             )
             msg_args: list = []
             for like in likes:
@@ -958,7 +958,7 @@ def search_messages_and_sessions(query: str = "", date_filter: str = "", limit: 
                 _row_to_dict(r) for r in conn.execute(
                     "SELECT m.*, s.title as session_title FROM messages m "
                     "LEFT JOIN chat_sessions s ON s.id = m.session_id "
-                    "WHERE date(m.created_at, 'unixepoch', 'localtime') = ? "
+                    "WHERE COALESCE(m.session_id,0)>=0 AND date(m.created_at, 'unixepoch', 'localtime') = ? "
                     "ORDER BY m.id DESC LIMIT ?",
                     (day, limit),
                 ).fetchall()
@@ -996,7 +996,7 @@ def get_today_messages() -> list[dict]:
     today = datetime.now().strftime("%Y-%m-%d")
     with _lock, _connect() as conn:
         rows = conn.execute(
-            "SELECT * FROM messages ORDER BY id ASC",
+            "SELECT * FROM messages WHERE COALESCE(session_id,0)>=0 ORDER BY id ASC",
         ).fetchall()
     out = []
     for r in rows:
@@ -1163,8 +1163,11 @@ def delete_session(session_id: int) -> bool:
     _forget_chat_memory({int(session_id)})
     with _lock, _connect() as conn:
         ids = [int(r[0]) for r in conn.execute("SELECT id FROM messages WHERE session_id=?", (session_id,)).fetchall()]
-    for mid in ids:
+    import chat_versions
+
+    for mid in ids + chat_versions.message_ids(int(session_id)):
         delete_message(mid)
+    chat_versions.forget(int(session_id))
     with _lock, _connect() as conn:
         conn.execute("DELETE FROM chat_sessions WHERE id=?", (session_id,))
         _drop_chat_prefs(conn, session_id)
@@ -1193,6 +1196,9 @@ def clear_all_messages() -> int:
         conn.commit()
     _purge_orphan_media()
     _drop_chat_files(None)
+    import chat_versions
+
+    chat_versions.forget(None)
     return len(ids)
 
 
@@ -1307,13 +1313,15 @@ def set_message_ai_info(msg_id: int, *, model: str = "", status: str = "") -> No
 def get_media_messages(limit: int = 200) -> list[dict]:
     with _lock, _connect() as conn:
         rows = conn.execute(
-            "SELECT * FROM messages WHERE kind IN ('image','video','file') ORDER BY id DESC LIMIT ?",
+            "SELECT * FROM messages WHERE COALESCE(session_id,0)>=0 AND kind IN ('image','video','file') ORDER BY id DESC LIMIT ?",
             (limit,),
         ).fetchall()
     return [_row_to_dict(r) for r in reversed(list(rows))]
 
 
 def get_messages(since_id: int = 0, limit: int = 500, session_id: int | None = None) -> list[dict]:
+    # A negative session_id marks a row of an older version of a chat (chat_versions.py):
+    # it is never part of "all messages".
     with _lock, _connect() as conn:
         if since_id:
             if session_id is not None:
@@ -1323,7 +1331,7 @@ def get_messages(since_id: int = 0, limit: int = 500, session_id: int | None = N
                 ).fetchall()
             else:
                 rows = conn.execute(
-                    "SELECT * FROM messages WHERE id>? ORDER BY id ASC LIMIT ?",
+                    "SELECT * FROM messages WHERE id>? AND COALESCE(session_id,0)>=0 ORDER BY id ASC LIMIT ?",
                     (since_id, limit),
                 ).fetchall()
         elif session_id is not None:
@@ -1334,7 +1342,7 @@ def get_messages(since_id: int = 0, limit: int = 500, session_id: int | None = N
             rows = list(reversed(rows))
         else:
             rows = conn.execute(
-                "SELECT * FROM messages ORDER BY id DESC LIMIT ?",
+                "SELECT * FROM messages WHERE COALESCE(session_id,0)>=0 ORDER BY id DESC LIMIT ?",
                 (limit,),
             ).fetchall()
             rows = list(reversed(rows))

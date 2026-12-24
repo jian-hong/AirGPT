@@ -338,15 +338,77 @@ class ChangeLastTurnTest(ChatCoreBase):
         self.post("/api/chat/stream", {"session_id": sid, "text": "x", "regenerate_msg_id": u["id"]})
         self.assertEqual([m["text"] for m in self.rows(sid)], ["old question", "old answer"])
 
-    def test_only_the_last_turn_can_change(self):
+    def test_only_the_last_question_can_be_asked_again(self):
         sid = self.new_chat()
         u0, _ = self._turn(sid, "first", "a1")
         self._turn(sid, "second", "a2")
-        for key in ("regenerate_msg_id", "replace_msg_id"):
-            code, _, out = self.post("/api/chat/stream", {"session_id": sid, "text": "t", key: u0["id"]})
-            self.assertEqual(code, 409, key)
-            self.assertIn("last question", out["error"])
+        code, _, out = self.post("/api/chat/stream", {"session_id": sid, "text": "t", "regenerate_msg_id": u0["id"]})
+        self.assertEqual(code, 409)
+        self.assertIn("last question", out["error"])
         self.assertEqual(len(self.rows(sid)), 4)
+
+    def _texts(self, sid):
+        return [m["text"] for m in self.rows(sid)]
+
+    def _versions(self, sid):
+        c = http.client.HTTPConnection(*self.addr, timeout=20)
+        c.request("GET", f"/api/messages?since=0&full=1&session_id={sid}")
+        rows = json.loads(c.getresponse().read())["messages"]
+        c.close()
+        return {m["text"]: m["version"] for m in rows if m.get("version")}
+
+    def _show(self, sid, v, number):
+        return self.post("/api/chat/version", {"session_id": sid, "anchor": v["anchor"], "number": number})[0]
+
+    def test_editing_an_earlier_question_keeps_both_versions(self):
+        sid = self.new_chat()
+        self._turn(sid, "hello", "hi")
+        u1, _ = self._turn(sid, "price of rice", "a1")
+        self._turn(sid, "and oil", "a2")
+        old = ["hello", "hi", "price of rice", "a1", "and oil", "a2"]
+        new = ["hello", "hi", "price of flour", "Answer to: price of flour"]
+        self.assertEqual(self.post("/api/chat/stream", {"session_id": sid, "text": "price of flour", "replace_msg_id": u1["id"]})[0], 200)
+        self.assertEqual(self._texts(sid), new)
+        self.assertEqual([m["content"] for m in self.calls[0]["history"]], ["hello", "hi"])
+        v = self._versions(sid)
+        self.assertEqual({t: (x["i"], x["n"]) for t, x in v.items()}, {"price of flour": (2, 2)})
+        # the older version is in no other list while it is set aside
+        self.assertNotIn("and oil", [m["text"] for m in db.get_messages(limit=500)])
+        self.assertEqual([m for m in db.search_messages_and_sessions("and oil")["messages"] if m["text"] == "and oil"], [])
+        # back, and forward again
+        self.assertEqual(self._show(sid, v["price of flour"], 1), 200)
+        self.assertEqual(self._texts(sid), old)
+        v = self._versions(sid)
+        self.assertEqual((v["price of rice"]["i"], v["price of rice"]["n"]), (1, 2))
+        # a new message goes on the version that is showing, and its history is that version
+        self.post("/api/chat/stream", {"session_id": sid, "text": "and salt"})
+        self.assertEqual([m["content"] for m in self.calls[-1]["history"]], old)
+        self.assertEqual(self._show(sid, v["price of rice"], 2), 200)
+        self.assertEqual(self._texts(sid), new)
+        self.assertEqual(self._show(sid, v["price of rice"], 9), 404)
+
+    def test_versions_inside_versions_and_the_very_first_question(self):
+        sid = self.new_chat()
+        u0, _ = self._turn(sid, "q0", "a0")
+        self.post("/api/chat/stream", {"session_id": sid, "text": "", "regenerate_msg_id": u0["id"]})
+        self.assertEqual(self._versions(sid)["Answer to: q0"]["i"], 2)
+        self.post("/api/chat/stream", {"session_id": sid, "text": "p0", "replace_msg_id": u0["id"]})
+        v = self._versions(sid)
+        self.assertEqual(v, {"p0": {"i": 2, "n": 2, "anchor": 0}})
+        self.assertEqual(self._show(sid, v["p0"], 1), 200)
+        v = self._versions(sid)
+        self.assertEqual((v["q0"]["i"], v["Answer to: q0"]["i"], v["Answer to: q0"]["n"]), (1, 2, 2))
+        self.assertEqual(self._show(sid, v["Answer to: q0"], 1), 200)
+        self.assertEqual(self._texts(sid), ["q0", "a0"])
+
+    def test_deleting_the_chat_deletes_every_version(self):
+        sid = self.new_chat()
+        u0, r0 = self._turn(sid, "secret question", "secret answer")
+        self.post("/api/chat/stream", {"session_id": sid, "text": "other", "replace_msg_id": u0["id"]})
+        self.assertIsNotNone(db.get_message(r0["id"]))
+        db.delete_session(sid)
+        self.assertIsNone(db.get_message(u0["id"]))
+        self.assertIsNone(db.get_message(r0["id"]))
 
     def test_a_message_from_another_chat_cannot_be_changed_through_this_one(self):
         a, b = self.new_chat(), self.new_chat()

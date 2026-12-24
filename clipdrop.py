@@ -738,12 +738,13 @@ def _generating_sessions(only: int | None = None) -> dict[int, float]:
     return out
 
 
-def _last_turn(session_id: int, user_msg_id: int, new_file_ids=()) -> tuple[dict | None, list[dict], str]:
-    """The last question of a chat and the replies after it, for edit and regenerate.
+def _last_turn(session_id: int, user_msg_id: int, new_file_ids=(), *, any_turn: bool = False) -> tuple[dict | None, list[dict], str]:
+    """A question of a chat and what comes after it, for edit and regenerate.
 
-    Only the last turn can change: older answers were written with the messages before
-    them, and branching to keep both versions is a separate feature. Returns
-    (question, replies, "") or (None, [], why-not).
+    An edit may start at any question (`any_turn`): everything after it was written with
+    that question before it, so all of it becomes the older version (chat_versions.py).
+    Asking again is for the last question only. Returns (question, rows after it, "")
+    or (None, [], why-not).
 
     `new_file_ids` are files this very request attaches to the edited question. The page
     uploads them first, so they sit after the question; they belong to the edit and do
@@ -754,11 +755,11 @@ def _last_turn(session_id: int, user_msg_id: int, new_file_ids=()) -> tuple[dict
         return None, [], "That message is not in this chat."
     if row.get("source") == "ai" or row.get("kind") != "text":
         return None, [], "Only a question you typed can be changed."
-    after = db.get_messages(since_id=user_msg_id, limit=50, session_id=session_id)
+    after = db.get_messages(since_id=user_msg_id, limit=100000, session_id=session_id)
     mine = set(_clean_attach_ids(new_file_ids, None))
     after = [m for m in after if not (m.get("kind") == "file" and int(m.get("id") or 0) in mine)]
-    if any(m.get("source") != "ai" or m.get("kind") != "text" for m in after):
-        return None, [], "Only your last question can be changed."
+    if not any_turn and any(m.get("source") != "ai" or m.get("kind") != "text" for m in after):
+        return None, [], "Only your last question can be asked again."
     return row, after, ""
 
 
@@ -4778,7 +4779,7 @@ class Handler(BaseHTTPRequestHandler):
                     _chat_streams[claimed_id] = {"abort": claimed_abort, "session_id": turn_sid, "started": time.time()}
                     self._stream_ids.append(claimed_id)
             turn_user, turn_replies, turn_err = _last_turn(
-                turn_sid, regen_id or replace_id, data.get("attachment_ids")
+                turn_sid, regen_id or replace_id, data.get("attachment_ids"), any_turn=bool(replace_id)
             )
             if turn_err:
                 return self._json(409, {"error": turn_err})
@@ -4850,11 +4851,15 @@ class Handler(BaseHTTPRequestHandler):
 
         def _drop_old_turn() -> None:
             """The new answer (or a stopped part of it) is saved: only now does the old
-            answer go, and for an edit the old question with it."""
+            answer step aside, and for an edit the old question and all after it. They are
+            kept as an earlier version the person can go back to."""
             if turn_user:
-                _forget_turn_memory(session_id, str(turn_user.get("text") or ""))
-            for old in turn_replies:
-                db.delete_message(int(old["id"]))
+                for old in [turn_user, *(m for m in turn_replies if m.get("source") != "ai")]:
+                    _forget_turn_memory(session_id, str(old.get("text") or ""))
+            if turn_replies:
+                import chat_versions
+
+                chat_versions.set_aside(session_id, [int(old["id"]) for old in turn_replies])
 
         if regen_id:
             user_msg = turn_user  # same question, asked again: no second copy
@@ -5372,6 +5377,34 @@ class Handler(BaseHTTPRequestHandler):
 
         walk(payload)
         return payload
+
+    def _handle_chat_version(self) -> None:
+        """POST /api/chat/version {session_id, anchor, number}: show another version of a chat."""
+        try:
+            data = json.loads(self._body().decode() or "{}")
+            sid, anchor, number = (int(data.get(k) or 0) for k in ("session_id", "anchor", "number"))
+        except (ValueError, TypeError, AttributeError):
+            return self._json(400, {"ok": False, "error": "Send session_id, anchor and number."})
+        if self._guest_scope():
+            return self._json(403, {"ok": False, "error": "A shared chat shows one version only."})
+        if sid in _generating_sessions(sid):
+            return self._json(409, {"ok": False, "error": "AirGPT is still answering in this chat. Wait for it or press Stop."})
+        import chat_versions
+
+        if sid <= 0 or not chat_versions.show(sid, anchor, number):
+            return self._json(404, {"ok": False, "error": "That version is not there any more."})
+        bump_sync()
+        return self._json(200, {"ok": True})
+
+    def _handle_web_words(self) -> None:
+        """POST /api/chat/web-words {text}: the words a web search for this question would send."""
+        import web_ask
+
+        try:
+            text = str(json.loads(self._body().decode() or "{}").get("text") or "")
+        except (ValueError, AttributeError):
+            return self._json(400, {"ok": False, "error": "Send text."})
+        return self._json(200, {"ok": True, "query": web_ask.clean_query(text[:6000]), "limit": web_ask.QUERY_MAX, "engine": "DuckDuckGo"})
 
     def _chat_space_info(self, sid: int) -> dict | None:
         """The knowledge space this chat answers from. Host only, like the spaces themselves."""
@@ -6258,6 +6291,10 @@ class Handler(BaseHTTPRequestHandler):
                 grouped = db.messages_grouped(since_id=since, limit=page, session_id=session_id, before_id=before)
                 if session_id:
                     grouped["generating"] = session_id in _generating_sessions(session_id)
+                    if not self._guest_scope():  # a share shows the version that is open, and no other
+                        import chat_versions
+
+                        chat_versions.annotate(session_id, grouped["messages"])
                 return self._json(200, self._messages_out(grouped))
             msgs = db.get_messages(since_id=since, session_id=session_id)
             return self._json(200, self._messages_out({"messages": msgs, "latest_id": db.latest_id()}))
@@ -7332,6 +7369,10 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/chat/prefs":
             return self._handle_chat_prefs_post()
+        if path == "/api/chat/version":
+            return self._handle_chat_version()
+        if path == "/api/chat/web-words":
+            return self._handle_web_words()
 
         if path == "/api/chat/cancel":
             return self._handle_chat_cancel()
