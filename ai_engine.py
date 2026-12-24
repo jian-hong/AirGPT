@@ -16,6 +16,7 @@ from pathlib import Path
 
 import threading
 
+import model_table
 from config import ENV_FILE, ROOT as CONFIG_ROOT
 
 try:
@@ -89,62 +90,38 @@ REASONER_DEADLINE_S = 90
 # can name the same model (thinking is a request flag), so they need separate keys.
 REASONER_HOP_LABEL = "deepseek-thinking"
 
-# DeepSeek ids for the direct cascade (EPIC-D13 MODEL-01). Checked 2026-10-06 against
-# DeepSeek's own docs, not a second-hand audit:
-#   https://api-docs.deepseek.com/quick_start/pricing  (Models & Pricing)
-#   https://api-docs.deepseek.com/updates              (Change Log)
-#   https://api-docs.deepseek.com/guides/thinking_mode (Thinking Mode)
-# - deepseek-chat and deepseek-reasoner were announced for discontinuation on
-#   2026-07-24 (Change Log, V4 entry); they are not listed any more. Until then they
-#   were the non-thinking and thinking modes of deepseek-v4-flash.
-# - Live ids: `deepseek-flash` (DeepSeek-V4.1-Flash) and `deepseek-v4-pro` (the
-#   2026-09-10 Change Log keeps Pro in service after 2026-09-14).
-#   `deepseek-v4-flash` (which OpenVault's providers.py still lists) is a retired
-#   name the API only routes to V4.1-Flash "temporarily" (Change Log 2026-09-10).
-# - There is no separate reasoner id. Thinking is a request parameter,
-#   {"thinking": {"type": "enabled"|"disabled"}}, and it is ON by default. So the
-#   chat hop sends "disabled" (the old deepseek-chat was the non-thinking mode) and
-#   the reasoner hop sends "enabled" plus reasoning_effort.
-# - Not verified live: no DeepSeek key was used to call the API. The ids above are what
-#   the docs say, not what a request proved.
-# Override either with AIRGPT_DEEPSEEK_CHAT_MODEL / AIRGPT_DEEPSEEK_REASONER_MODEL
-# (env.local or process env) when DeepSeek renames again. Resolve through
-# _deepseek_model(); never write the literal at a call site.
-DEEPSEEK_CHAT_MODEL = "deepseek-flash"
-DEEPSEEK_REASONER_MODEL = "deepseek-flash"
+# Model ids live in model_table.py (one edit on the next rename). The notes that decide
+# how they are called:
+# - DeepSeek has no separate reasoner id. Thinking is a request parameter and is ON by
+#   default, so the chat hop sends "disabled" and the reasoner hop sends "enabled".
+#   https://api-docs.deepseek.com/guides/thinking_mode
+# - Gemini 3.5 Flash-Lite and newer deprecate temperature/top_p/top_k, so none is sent.
+#   https://ai.google.dev/gemini-api/docs/whats-new-gemini-3.6
+# - GPT-6 on Chat Completions takes max_completion_tokens, calls functions only at
+#   reasoning_effort "none", and rejects a custom temperature when reasoning.
+#   https://developers.openai.com/api/docs/guides/reasoning
+# - Claude 5 models always think and thinking counts against max_tokens, so the call
+#   asks for low effort and leaves room. https://platform.claude.com/docs/en/build-with-claude/effort
+DEEPSEEK_CHAT_MODEL = model_table.model_id("deepseek")
+DEEPSEEK_REASONER_MODEL = model_table.model_id("deepseek_reasoner")
 DEEPSEEK_CHAT_URL = "https://api.deepseek.com/v1/chat/completions"
-_DEEPSEEK_ENV = {
-    "chat": ("AIRGPT_DEEPSEEK_CHAT_MODEL", DEEPSEEK_CHAT_MODEL),
-    "reasoner": ("AIRGPT_DEEPSEEK_REASONER_MODEL", DEEPSEEK_REASONER_MODEL),
-}
-_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$")
-
-# OpenRouter Gemini id, shared by the chat cascade and the vision lane. The vision
-# lane kept `google/gemini-2.0-flash-001` after the cascade dropped it as retired;
-# OpenRouter's /api/v1/models no longer lists it (checked 2026-10-06). The cascade's
-# previous pin, `google/gemini-2.5-flash`, is listed with expiration_date 2026-10-20,
-# so this is the non-preview, non-expiring flash-lite at the same input price.
-# Override with AIRGPT_OPENROUTER_GEMINI_MODEL.
-OPENROUTER_GEMINI_MODEL = "google/gemini-3.5-flash-lite"
-
-
-def _model_id_override(name: str, default: str, env: dict | None = None) -> str:
-    """`default` unless env.local / the process env sets `name` to a plausible model id."""
-    import os
-
-    src = env if env is not None else load_env()
-    raw = str(src.get(name) or os.environ.get(name) or "").strip()
-    return raw if raw and _MODEL_ID_RE.match(raw) else default
+_DEEPSEEK_KEYS = {"chat": "deepseek", "reasoner": "deepseek_reasoner"}
+OPENROUTER_GEMINI_MODEL = model_table.TABLE["openrouter_gemini"][2]
 
 
 def _deepseek_model(role: str, env: dict | None = None) -> str:
     """The DeepSeek id for `role` ("chat" or "reasoner"), env override applied."""
-    name, default = _DEEPSEEK_ENV[role]
-    return _model_id_override(name, default, env)
+    return model_table.model_id(_DEEPSEEK_KEYS[role], env if env is not None else load_env())
 
 
 def _openrouter_gemini_model(env: dict | None = None) -> str:
-    return _model_id_override("AIRGPT_OPENROUTER_GEMINI_MODEL", OPENROUTER_GEMINI_MODEL, env)
+    return model_table.model_id("openrouter_gemini", env if env is not None else load_env())
+
+
+def _gemini_url(env: dict) -> tuple[str, str]:
+    """(generateContent URL, model id). The key goes in a header, never in the URL."""
+    model = model_table.model_id("google", env)
+    return f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent", model
 
 
 def _reasoner_deadline(env: dict | None = None) -> float:
@@ -806,30 +783,29 @@ def _cheap_llm(prompt: str, system: str = "", *, max_tokens: int = ROUTER_MAX_TO
             msgs = [{"role": "user", "content": cloud_prompt}]
             if system:
                 msgs = [{"role": "system", "content": system}, {"role": "user", "content": cloud_prompt}]
-            body = {"model": "llama-3.1-8b-instant", "messages": msgs, "temperature": 0, "max_tokens": max_tokens}
+            # gpt-oss reasons before it answers; "low" leaves room for the JSON.
+            body = {"model": model_table.model_id("groq_fast"), "messages": msgs, "temperature": 0,
+                    "max_tokens": max_tokens, "reasoning_effort": "low"}
             data = _http_post(url, {"Authorization": f"Bearer {groq_key}"}, body, timeout=18)
             text, _ = _msg_content(data)
-            return text, "groq-8b"
+            return text, "groq-router"
         except Exception:
             pass
     google_key = env.get("GOOGLE_API_KEY", "")
     if google_key and not _provider_hot("google"):
         try:
-            url = (
-                "https://generativelanguage.googleapis.com/v1beta/models/"
-                f"gemini-2.0-flash:generateContent?key={urllib.parse.quote(google_key)}"
-            )
+            url, gmodel = _gemini_url(env)
             body = {
                 "contents": [{"parts": [{"text": cloud_prompt}]}],
-                "generationConfig": {"temperature": 0, "maxOutputTokens": max_tokens},
+                "generationConfig": {"maxOutputTokens": max_tokens},
             }
             if system:
                 body["systemInstruction"] = {"parts": [{"text": system}]}
-            data = _http_post(url, {}, body, timeout=12)
+            data = _http_post(url, {"x-goog-api-key": google_key}, body, timeout=12)
             parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
             text = "".join(p.get("text", "") for p in parts).strip()
             if text:
-                return text, "gemini-2.0-flash"
+                return text, gmodel
         except Exception as e:
             _fail_hop("google", e, secrets=(google_key,), seconds=60)
     sea = env.get("SEA_LION_API_KEY") or env.get("SEA_LION_API_KEY_SISWA", "")
@@ -840,7 +816,8 @@ def _cheap_llm(prompt: str, system: str = "", *, max_tokens: int = ROUTER_MAX_TO
             if system:
                 msgs = [{"role": "system", "content": system}, {"role": "user", "content": cloud_prompt}]
             body = {
-                "model": "aisingapore/Gemma-SEA-LION-v4-27B-IT",
+                "model": model_table.model_id("sea_lion", env),
+                "chat_template_kwargs": {"enable_thinking": False},
                 "messages": msgs,
                 "temperature": 0,
                 "max_tokens": max_tokens,
@@ -1303,16 +1280,13 @@ def _chat_failure_text(exc: BaseException) -> str:
 
 _LOCAL_LABELS = {"ollama", "vllm", "sglang", "colibri", "omniroute"}
 
-# Groq free-tier lineup, strongest first. Each entry has its OWN daily request and
-# token allowance, so walking the list multiplies the usable budget rather than
-# stopping at the first 429. TPD as published: gpt-oss-* and qwen 200K, llama-3.3 100K.
-# Verify against https://api.groq.com/openai/v1/models before editing - a retired ID
-# answers 404 and is indistinguishable from an outage (see the OpenRouter gemini case).
+# Groq lineup, strongest first. Each model has its own daily allowance, so walking the
+# list multiplies the usable budget rather than stopping at the first 429. A retired id
+# answers 404 and looks like an outage: check scripts/bench_groq_models.py first.
 _GROQ_MODELS: tuple[tuple[str, str], ...] = (
-    ("openai/gpt-oss-120b", "groq-oss-120b"),
-    ("qwen/qwen3.6-27b", "groq-qwen3.6-27b"),
-    ("openai/gpt-oss-20b", "groq-oss-20b"),
-    ("llama-3.3-70b-versatile", "groq-70b"),
+    (model_table.model_id("groq_1"), "groq-oss-120b"),
+    (model_table.model_id("groq_2"), "groq-qwen3.8-27b"),
+    (model_table.model_id("groq_fast"), "groq-oss-20b"),
 )
 
 # Cloud cascade default: primary BYOK first, then fast free-ish.
@@ -1639,7 +1613,7 @@ def _local_openai_endpoint(env: dict[str, str], *, kind: str) -> tuple[str, str,
         base = (env.get("OLLAMA_BASE_URL") or "").strip().rstrip("/")
         if not base:
             return None
-        model = (env.get("OLLAMA_MODEL") or "qwen3:8b").strip() or "qwen3:8b"
+        model = model_table.model_id("ollama", env)
         key = (env.get("OLLAMA_API_KEY") or "ollama").strip() or "ollama"
     elif kind == "vllm":
         base = (env.get("VLLM_BASE_URL") or "").strip().rstrip("/")
@@ -1744,6 +1718,8 @@ def _standard_llm(
             body = {"model": model, "messages": msgs, "temperature": temperature, "max_tokens": max_tokens}
             if extra_body:
                 body.update(extra_body)
+            # None in extra_body means "do not send this field at all".
+            body = {k: v for k, v in body.items() if v is not None}
             headers = {"Authorization": f"Bearer {key}"}
             if extra_headers:
                 headers.update(extra_headers)
@@ -1815,18 +1791,22 @@ def _standard_llm(
                 tried.append(tag)
             return None
         try:
+            model = model_table.model_id("anthropic", env)
             body = {
-                "model": (env.get("ANTHROPIC_MODEL") or "claude-sonnet-5").strip(),
+                "model": model,
                 "max_tokens": max_tokens,
                 "messages": [{"role": "user", "content": _cloud_prompt_text()}],
             }
             if system:
                 body["system"] = system
+            if re.match(r"claude-(fable|opus|sonnet|haiku)-5", model):
+                body["output_config"] = {"effort": "low"}
+                body["max_tokens"] = max(max_tokens, REASONER_MAX_TOKENS)
             data = _http_post(
                 "https://api.anthropic.com/v1/messages",
                 {"x-api-key": ant_key, "anthropic-version": "2023-06-01"},
                 body,
-                timeout=20,
+                timeout=45,
             )
             text = "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text").strip()
             if text:
@@ -1842,11 +1822,16 @@ def _standard_llm(
         if not oa_key:
             tried.append("OpenAI(no key)")
             return None
+        model = model_table.model_id("openai", env)
+        extra: dict = {"max_tokens": None, "max_completion_tokens": max_tokens}
+        if model.startswith("gpt-6"):
+            extra.update({"temperature": None, "reasoning_effort": "none"})
         return _try_openai(
             "https://api.openai.com/v1/chat/completions",
             oa_key,
-            (env.get("OPENAI_MODEL") or "gpt-4o-mini").strip(),
+            model,
             "openai",
+            extra_body=extra,
             timeout=15,
         )
 
@@ -1875,12 +1860,7 @@ def _standard_llm(
             tried.append("OpenRouter(no key)")
             return None
         for model, tag in (
-            ("meta-llama/llama-3.3-70b-instruct", "openrouter-llama"),
-            # google/gemini-2.0-flash-001 was retired and OpenRouter answers 404 for
-            # it, which is what made this whole provider look dead and dropped every
-            # chat down to the last rung of the cascade. The id now comes from
-            # OPENROUTER_GEMINI_MODEL, verified against
-            # https://openrouter.ai/api/v1/models (see the note at its definition).
+            (model_table.model_id("openrouter_llama"), "openrouter-llama"),
             (_openrouter_gemini_model(env), "openrouter-gemini"),
         ):
             hit = _try_openai(
@@ -1902,8 +1882,9 @@ def _standard_llm(
         return _try_openai(
             "https://api.sea-lion.ai/v1/chat/completions",
             sea,
-            "aisingapore/Gemma-SEA-LION-v4-27B-IT",
+            model_table.model_id("sea_lion", env),
             "sea-lion",
+            extra_body={"chat_template_kwargs": {"enable_thinking": False}},
             timeout=16,
         )
 
@@ -1921,15 +1902,15 @@ def _standard_llm(
             # Key goes in a header, never `?key=`. Query strings land in proxy logs,
             # crash reports and browser history; the header form is documented and
             # equivalent.
-            url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent"
-            body = {"contents": [{"parts": [{"text": _cloud_prompt_text()}]}], "generationConfig": {"temperature": 0.2, "maxOutputTokens": max_tokens}}
+            url, gmodel = _gemini_url(env)
+            body = {"contents": [{"parts": [{"text": _cloud_prompt_text()}]}], "generationConfig": {"maxOutputTokens": max_tokens}}
             if system:
                 body["systemInstruction"] = {"parts": [{"text": system}]}
             data = _http_post(url, {"x-goog-api-key": google_key}, body, timeout=10)
             parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
             text = "".join(p.get("text", "") for p in parts).strip()
             if text:
-                return text, "gemini-2.0-flash"
+                return text, gmodel
             _record_ran("google", {"code": "other", "message": "empty response"})
             _provider_mark_fail("google", "empty response")
         except Exception as e:
@@ -2199,20 +2180,20 @@ def _vision_llm(image_b64: str, mime: str, prompt: str, system: str, *, max_toke
     google_key = env.get("GOOGLE_API_KEY", "")
     if google_key:
         try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={urllib.parse.quote(google_key)}"
+            url, gmodel = _gemini_url(env)
             body = {
                 "contents": [{"parts": [{"text": prompt}, {"inline_data": {"mime_type": mime, "data": image_b64}}]}],
                 "systemInstruction": {"parts": [{"text": system}]},
-                "generationConfig": {"temperature": 0.2, "maxOutputTokens": max_tokens},
+                "generationConfig": {"maxOutputTokens": max_tokens},
             }
-            data = _http_post(url, {}, body)
+            data = _http_post(url, {"x-goog-api-key": google_key}, body)
             parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
-            return "".join(p.get("text", "") for p in parts).strip(), "gemini-2.0-flash"
+            return "".join(p.get("text", "") for p in parts).strip(), gmodel
         except Exception:
             pass
     or_key = env.get("OPENROUTER_API_KEY", "")
     if or_key:
-        for model in (_openrouter_gemini_model(env), "openai/gpt-4o-mini"):
+        for model in (_openrouter_gemini_model(env), model_table.model_id("openrouter_openai")):
             try:
                 url = "https://openrouter.ai/api/v1/chat/completions"
                 body = {

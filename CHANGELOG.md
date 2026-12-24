@@ -2,6 +2,23 @@
 
 Append-only. Never edited, only added to. Newest first.
 
+## 2026-12-25 -- Refresh: current models, Netie link, LTX-2 port, share link
+
+- Model ids now live in `model_table.py` (with the vendor page for each) and
+  show in Settings, API, "Models in use". Retired ids are gone. Google
+  `gemini-2.0-flash` was shut down on 2026-06-01, so Google chat and images
+  had stopped working. The Gemini key moved from the URL to a header.
+- LTX-2 Video moved from port 8020 to 8041. Netie Crew keeps 8020 and is a new
+  card in the Apps hub (link only, AirGPT does not start it).
+- `#send=<text>` puts text in the message box without sending it, so another
+  phone app can share into AirGPT. Home screen icons added.
+- `browser_snapshot` works again with current Playwright (`page.accessibility`
+  no longer exists).
+- Safe package bumps: pandas, pypdf, qrcode, zeroconf.
+- Merged the waiting branches #120, #121, #122, #124.
+- Two outdated tests fixed: the CSS extraction check compared old script text
+  with today's page, and the Apps hub check did not allow for the legal gate.
+
 ## 2026-12-02 -- RAG-RR-01 and RAG-CITE-01: blended rerank, grounded citations (#95 #96)
 
 - PR #90 (`claude/bold-thompson-botaig`) is superseded. It is not an ancestor

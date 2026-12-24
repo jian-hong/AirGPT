@@ -53,9 +53,9 @@ jobs:
       - uses: actions/checkout@v4
 
       # tests/ui/test_css_extraction.py reads the pre-UI-03 index.html from UI-03's
-      # parent commit. The checkout above is depth 1, so fetch that one commit (#123).
+      # parent commit and the UI-03 commit. The checkout above is depth 1, so fetch both (#123).
       - name: Fetch the UI-03 baseline commit
-        run: git fetch --no-tags --depth=1 origin 767a79a1083257bf4ab3cdaec35d8b87201bd7a6
+        run: git fetch --no-tags --depth=1 origin 767a79a1083257bf4ab3cdaec35d8b87201bd7a6 0898d9eb6727b7bf9e4ae34400cbb37b1bda44af
 
       - uses: actions/setup-python@v5
         with:

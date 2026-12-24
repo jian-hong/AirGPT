@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import atexit
 import contextvars
+import json
 import os
 import queue
 import re
@@ -562,10 +563,63 @@ def _join(tree: dict | None) -> str:
     return "\n".join(parts)[:8000]
 
 
+_ARIA_LINE = re.compile(
+    r'^( *)- (?P<role>[a-z]+)(?: (?P<name>"(?:\\.|[^"\\])*"))?(?: \[[^\]]*\])*(?::(?: (?P<value>.*))?)?$'
+)
+_ARIA_VALUE_ROLES = {"textbox", "searchbox", "combobox", "spinbutton", "slider"}
+
+
+def _aria_scalar(raw: str) -> str:
+    """Undo the YAML quoting Playwright puts around names and values."""
+    if len(raw) >= 2 and raw[0] == raw[-1] == '"':
+        try:
+            return str(json.loads(raw))
+        except ValueError:
+            return raw[1:-1]
+    if len(raw) >= 2 and raw[0] == raw[-1] == "'":
+        return raw[1:-1].replace("''", "'")
+    return raw
+
+
+def _aria_tree(text: str, title: str = "") -> dict:
+    """Parse locator.aria_snapshot() text into {role, name, value, children}.
+
+    Playwright removed page.accessibility, which returned this shape directly.
+    """
+    root: dict = {"role": "WebArea", "name": title, "children": []}
+    stack: list[tuple[int, dict]] = [(-1, root)]
+    for line in (text or "").splitlines():
+        indent = len(line) - len(line.lstrip(" "))
+        body = line.strip()
+        # A whole key is single-quoted when YAML needs it: - 'button "a: b"':
+        quoted = re.match(r"^- '((?:[^']|'')*)'(.*)$", body)
+        if quoted:
+            body = "- " + quoted.group(1).replace("''", "'") + quoted.group(2)
+        m = _ARIA_LINE.match(body)
+        if not m:
+            continue  # property lines such as "- /url: ..."
+        role = m.group("role")
+        node: dict = {"role": role, "name": _aria_scalar(m.group("name") or ""), "children": []}
+        value = _aria_scalar(m.group("value") or "")
+        if value:
+            if role in _ARIA_VALUE_ROLES:
+                node["value"] = value
+            elif role == "text":
+                node["name"] = value
+            else:
+                node["children"].append({"role": "text", "name": value})
+        while stack[-1][0] >= indent:
+            stack.pop()
+        stack[-1][1]["children"].append(node)
+        stack.append((indent, node))
+    return root
+
+
 def _snapshot_dict(sess: _Session) -> dict:
     secrets = _collect_secrets(sess.page)
     try:
-        raw = sess.page.accessibility.snapshot() or {}
+        text = sess.page.locator("body").aria_snapshot()
+        raw = _aria_tree(text, sess.page.title())
     except Exception as exc:
         return {
             "ok": False,

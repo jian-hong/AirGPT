@@ -52,6 +52,13 @@ def apps_hub_url(tmp_path, monkeypatch):
     import clipdrop
 
     monkeypatch.setattr(apps_hub, "status", stopped_openforge_status)
+    # The first-run legal gate covers the whole page. This test is about the hub,
+    # so start as a user who already accepted (tests/test_legal_* cover the gate).
+    real_status = clipdrop._legal_status
+    monkeypatch.setattr(
+        clipdrop, "_legal_status",
+        lambda is_host: {**real_status(is_host), "accepted": True},
+    )
     srv = ThreadingHTTPServer(("127.0.0.1", 0), clipdrop.Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{srv.server_address[1]}"

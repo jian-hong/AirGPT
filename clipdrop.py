@@ -34,6 +34,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import db
+import model_table
 import vault
 from bundle.posture import (
     BIND_ALL_WARNING,
@@ -5507,6 +5508,10 @@ class Handler(BaseHTTPRequestHandler):
                 "ok": True, "ts": int(time.time()), "via": via,
                 "tunnel_healthy": _tunnel.get("healthy", False),
             })
+
+        if path == "/api/models":
+            env = ai_engine.load_env() if ai_engine else {}
+            return self._json(200, {"ok": True, "models": model_table.rows(env)})
 
         if path == "/api/info":
             ips = local_ips()

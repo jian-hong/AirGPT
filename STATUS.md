@@ -32,9 +32,11 @@
    origin needs `confirmed=true`. One thread closes the browser.
 9. **RAG sources (#97).** Flags `AIRGPT_RAG_SOURCES_GITHUB` and
    `AIRGPT_RAG_CRAWL`, both default off.
-10. **Also here.** S1-02, SHELL-04/05, D12, D13, phone push
-    (`AIRGPT_PUSH` off), rerank and cite-ground (both off). #90 superseded.
-11. **Phone preview.** `/data/` Range 206/416. Open in Space is host-only.
+10. **Also here.** S1-02, SHELL-04/05, D12, D13, phone push, rerank,
+    cite-ground (all off). `/data/` Range 206/416. Open in Space host-only.
+11. **Refresh 2026-12-25** (`claude/airgpt-refresh`, draft PR): model ids in
+    `model_table.py`, `#send=` link, Netie card :8020, LTX-2 now :8041.
+    Real keys, phone, Windows not tried. `docs/research/2026-12-peers.md`.
 
 ## Next
 
@@ -49,10 +51,8 @@
 ## WIP
 
 Combined here: UI-01/02/03, READY-03, push #105, guest/legal/model,
-RAG #95/#96. GitHub may still list D09 #56 and D10 #71 OPEN. Parked:
-D04 #22, P11 #9/#10, D01 #6, HOST-DEMO-02 #42. Closed: D03 #26/#69,
-D05 #55, D06 #37, D07 #36, D08 #38, D11 #72/#73.
-
+RAG #95/#96. D09 #56, D10 #71 may show OPEN. Parked: D04 #22, P11 #9/#10,
+D01 #6, HOST-DEMO-02 #42. Closed: D03, D05-D08, D11.
 ## Later
 
 - P1 50GB / P2 Meta SIRA / P4 vault-first / P7 NVIDIA
