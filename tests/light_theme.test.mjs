@@ -7,6 +7,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
@@ -39,6 +40,9 @@ before(async () => {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 850 } });
   await ctx.addInitScript(() => { try { localStorage.setItem("airgpt_theme", "light"); } catch (e) {} });
   page = await ctx.newPage();
+  // Opened from disk, "/ui/base.css" points at the root of the disk: hand over the real stylesheet,
+  // or every check below measures an unstyled page.
+  await ctx.route(/^file:\/\/\/(ui|OpenIDE)\//, (r) => r.fulfill({ path: fileURLToPath(new URL("." + new URL(r.request().url()).pathname, INDEX)) }));
   await page.goto(INDEX.href);
   await page.waitForFunction(() => document.body.classList.contains("theme-light"));
   // Rows that are normally drawn from data, built with the same classes.
