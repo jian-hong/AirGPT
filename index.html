@@ -15,6 +15,7 @@
 <link rel="stylesheet" href="/ui/apple.css"/>
 <link rel="stylesheet" href="/ui/promptlens.css"/>
 <link rel="stylesheet" href="/ui/chattools.css"/>
+<link rel="stylesheet" href="/ui/sources.css"/>
 <link rel="stylesheet" href="/ui/turnedit.css"/>
 <link rel="stylesheet" href="/ui/codeblocks.css"/>
 <link rel="stylesheet" href="/ui/chatprefs.css"/>
@@ -278,6 +279,7 @@
             <p class="cortex-wire-hint" id="cortexWireHint" hidden></p>
             <p class="manual-note" id="manualNote" role="status" hidden>Manual mode: the AI will not reply. Switch to AI (top right) to get an answer.</p>
             <button type="button" class="web-chip" id="webChip" hidden title="Turn web search off">Web search is on. Tap to turn off.</button>
+            <button type="button" class="web-chip" id="spaceChip" hidden title="Choose the files this chat answers from"></button>
             <div class="upload-prog" id="uploadProg" role="status" aria-live="polite" hidden></div>
             <div class="char-count" id="charCount" role="status" aria-live="polite" hidden></div>
             <div class="composer-row">
@@ -290,6 +292,7 @@
                 <div class="plus-menu" id="plusMenu" role="menu" hidden>
                   <button type="button" role="menuitem" data-pm="files"><span class="pm-ico">📎</span> Files <span class="pm-kbd">Ctrl+U</span></button>
                   <button type="button" role="menuitem" data-pm="web"><span class="pm-ico">🌐</span> Web search <span class="pm-check" id="pmWebCheck" hidden>✓</span></button>
+                  <button type="button" role="menuitem" data-pm="space"><span class="pm-ico">📚</span> Answer from my files <span class="pm-check" id="pmSpaceCheck" hidden>✓</span></button>
                   <button type="button" role="menuitem" data-pm="research"><span class="pm-ico">🔎</span> Research</button>
                   <button type="button" role="menuitem" data-pm="skills"><span class="pm-ico">📜</span> Skills</button>
                   <button type="button" role="menuitem" data-pm="connectors"><span class="pm-ico">▦</span> Connectors</button>
@@ -11705,7 +11708,7 @@ window.renderPresence=renderPresence;
 
 // What can change on a message that is already on screen (a screenshot's analysis finishing,
 // an error, a retry). appendChatTail compares it so such a message is redrawn in place.
-function msgSig(m){return `${m.ai_status||''}:${(m.ai_analysis||'').length}:${m.ai_model||''}:${m.ai_category||''}`}
+function msgSig(m){return `${m.ai_status||''}:${(m.ai_analysis||'').length}:${m.ai_model||''}:${m.ai_category||''}:${m.version?m.version.i+'/'+m.version.n:''}`}
 function renderMsg(m){
   indexMsg(m);
   const isAi=m.source==='ai';
@@ -11719,7 +11722,7 @@ function renderMsg(m){
   );
   let inner='';
   if(m.text&&m.kind==='text'&&!isAi) inner=`<div class="user-md">${renderMd(m.text)}</div>`;
-  else if(m.text&&isAi) inner=renderAiBlock(m);
+  else if(m.text&&isAi) inner=window.ChatSources?ChatSources.link(renderAiBlock(m),m)+ChatSources.html(m):renderAiBlock(m);
   else if(m.text) inner=`<div style="font-size:11px;color:var(--muted);margin-bottom:4px">${esc(m.text)}</div>`;
   if(m.filepath){
     const u=fileUrl(m.filepath);
@@ -12508,6 +12511,7 @@ async function sendStream(text,extra={},again=false){
         web_search:!!(typeof webSearchArmed!=='undefined'&&webSearchArmed),
         skills:armedSkillIds(),
         skill:armedSkillIds()[0]||'',   // legacy single field — an older server reads this
+        ...(window.ChatSources?ChatSources.sendFields():{}),
         ...extra
       }),
       signal:streamAbort.signal
@@ -12552,6 +12556,7 @@ async function sendStream(text,extra={},again=false){
         if(j.session_id)adoptSessionId(j.session_id);
         if(j.stream_id)streamId=j.stream_id;
         if(ev==='stopped'||j.type==='stopped'){stoppedPayload=j;continue}
+        if(j.type==='web_query'){window.ChatSources?.webLine(j.query);continue}   // shown before the search runs
         // One plain event = one step. Concatenating them produced
         // "Connected - generating...Preparing..." as a single unreadable line.
         // kind:"reasoning" events are fragments of ONE trace (the model's own
@@ -13534,8 +13539,8 @@ function lastTurnIds(){
   return {q:qid,text:m.text,ai:lastAi?parseInt(lastAi.id.slice(4),10):0};
 }
 // Regenerate: ask the last question again. The server answers the same question row, so
-// there is no second copy of it, and the old reply goes when the new one is saved.
-async function regenerateLast(){
+// there is no second copy of it, and the old reply becomes an earlier version.
+async function regenerateLast(more){
   if(aiPending||sendInFlight)return toast('Wait for the reply to finish first.');
   if(document.getElementById('gen-note'))return toast('AirGPT is still answering in this chat. Wait for it or press Stop.');
   const t=lastTurnIds();
@@ -13545,14 +13550,14 @@ async function regenerateLast(){
   sendInFlight=true;
   let ok=false;
   try{
-    const r=await sendStream(t.text,{regenerate_msg_id:t.q,session_id:currentSession,context_ids:[],skills:[],skill:''},true);
+    const r=await sendStream(t.text,{regenerate_msg_id:t.q,session_id:currentSession,context_ids:[],skills:[],skill:'',...(more||{})},true);
     ok=!!r.ok;
     // Not a saved reply (failed, or stopped before any text): the old answer is still the answer.
     if(old&&!(r.ok&&!(r.stopped&&!r.saved)))old.style.display='';
   }finally{sendInFlight=false;settleQueue(ok)}
 }
-// Edit: the question goes back in the box. Sending it swaps the old question and its
-// answer for the new ones; the server does the swap (replace_msg_id).
+// Edit: the question goes back in the box. Sending it starts a new version of the chat from
+// that question; the server keeps the old one (replace_msg_id, chat_versions.py).
 let editingMsgId=0,editingSession=0,editCarryIds=[];
 function clearEdit(){editingMsgId=0;editingSession=0;editCarryIds=[];document.getElementById('editChip')?.remove()}
 function syncEditChip(){
@@ -13562,17 +13567,18 @@ function syncEditChip(){
     clearComposerDraft('s:'+editingSession);
     clearEdit();
   }else if(editingMsgId){
-    // The chat's last question is no longer the one being edited (another tab or device
-    // asked something): drop the chip, keep the text as a plain draft.
+    // The question being edited is no longer in the chat (deleted, or another version is
+    // showing): drop the chip, keep the text as a plain draft.
     const rows=document.querySelectorAll('#chat .msg[id^="msg-"]');
-    if(rows.length&&lastTurnIds().q!==editingMsgId){clearEdit();saveComposerDraft()}
+    if(rows.length&&!document.getElementById('msg-'+editingMsgId)){clearEdit();saveComposerDraft()}
   }
   purgeStaleQueue();
 }
-function editLastUser(){
+function editLastUser(id){
   if(aiPending||sendInFlight)return toast('Wait for the reply to finish first.');
   if(document.getElementById('gen-note'))return toast('AirGPT is still answering in this chat. Wait for it or press Stop.');
-  const t=lastTurnIds();
+  const row=id&&msgById[id];
+  const t=row?{q:row.id,text:row.text||''}:lastTurnIds();
   if(!t.q||!currentSession)return toast('There is nothing to edit.');
   const inp=$('input');if(!inp)return;
   if(inp.value.trim())return toast('Send or clear what is in the box first.');
@@ -13585,7 +13591,7 @@ function editLastUser(){
 function showEditChip(){
   document.getElementById('editChip')?.remove();
   const comp=document.querySelector('.composer-wrap')||document.querySelector('.composer');
-  if(comp)comp.insertAdjacentHTML('beforebegin','<div class="msg-queue-hint edit-chip" id="editChip"><span>Editing your last message. Sending it replaces that message and its answer.</span><button type="button" id="editChipCancel">Cancel</button></div>');
+  if(comp)comp.insertAdjacentHTML('beforebegin','<div class="msg-queue-hint edit-chip" id="editChip"><span>Editing your message. The chat goes on from the new one. The old version is kept.</span><button type="button" id="editChipCancel">Cancel</button></div>');
   document.getElementById('editChipCancel')?.addEventListener('click',()=>{
     clearEdit();const i=$('input');if(i){i.value='';try{autoGrowInput();updateSendVisibility()}catch(e){}}
   });
@@ -13598,6 +13604,14 @@ function resumeEdit(id,sess,text,ids){
   const inp=$('input');
   if(inp&&!inp.value.trim()){inp.value=text;try{autoGrowInput();updateSendVisibility()}catch(e){}}
   showEditChip();
+}
+// The arrows on a message that has other versions.
+async function showChatVersion(anchor,number){
+  if(aiPending||sendInFlight)return toast('Wait for the reply to finish first.');
+  const r=await api('/api/chat/version',{method:'POST',body:JSON.stringify({session_id:currentSession,anchor,number})});
+  if(!r.ok){let e='';try{e=(await r.json()).error}catch(x){}toast(e||'Could not open that version.')}
+  clearEdit();
+  await pullChat({full:true});
 }
 async function ensureChatSession(){
   if(currentSession)return currentSession;
@@ -13923,8 +13937,8 @@ async function sendFiles(files){
         else if(d.ok){
           sent++;
           if(d.message&&d.message.kind==='file'&&d.message.id)result.ids.push(d.message.id);
+          if(d.attach&&d.attach.readable&&d.attach.note&&aiMode)notes.push(`${name}: ${d.attach.note}`);
           if(d.attach&&!d.attach.readable&&aiMode)notes.push(`${name} is in the chat, but the AI cannot read it: ${d.attach.reason}.`);
-          else if(d.attach&&d.attach.cut&&aiMode)notes.push(`${name} is long. The AI will read the first ${d.attach.chars.toLocaleString('en-US')} characters.`);
         }
         else{failed++;lastErr=d.error||'rejected';notes.push(`${name} was not added: ${lastErr}.`)}
       }catch(e){
@@ -13998,6 +14012,8 @@ $('plusMenu')?.addEventListener('click',e=>{
   else if(act==='web'){
     setWebSearch(!webSearchArmed);
     toast(webSearchArmed?'Web search is on until you turn it off':'Web search off');
+  }else if(act==='space'){
+    window.ChatSources?.pick();
   }else if(act==='research'){
     const el=$('input');
     if(el){
@@ -14434,6 +14450,7 @@ async function tryQrAutoLogin(){
 <script src="/ui/chattools.js"></script>
 <script src="/ui/turnedit.js"></script>
 <script src="/ui/codeblocks.js"></script>
+<script src="/ui/sources.js"></script>
 <script src="/ui/chatprefs.js"></script>
 <script src="/ui/voice.js"></script>
 <script src="/ui/snippets.js"></script>

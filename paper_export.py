@@ -31,6 +31,9 @@ _CITE_RE = re.compile(r"\\cite\{([^}]+)\}")
 _CMD_RE = re.compile(r"\\[a-zA-Z]+\*?\{([^{}]*)\}")
 _CMD_BARE = re.compile(r"\\[a-zA-Z]+\*?")
 _MD_IMG = re.compile(r"!\[([^\]]*)\]\(([^)]+)\)")
+_MD_LINK = re.compile(r"(?<!!)\[([^\]]+)\]\((https?://[^)\s]+)\)")
+_MD_RULE = re.compile(r"^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$")
+_MD_LIST = re.compile(r"^(\s*)(?:([-*+])|(\d{1,3})[.)])\s+(.*)$")
 _MD_BOLD = re.compile(r"\*\*([^*]+)\*\*")
 _MD_ITAL = re.compile(r"(?<!\*)\*([^*]+)\*(?!\*)")
 _MD_CODE = re.compile(r"`([^`]+)`")
@@ -209,11 +212,11 @@ def _xml_t(text: str) -> str:
     return escape(text or "", {"'": "&apos;", '"': "&quot;"})
 
 
-def _runs_from_md(s: str, *, italic_all: bool = False, size_half: int = 20) -> str:
-    """Very small markdown span parser: **bold** *italic* `code`."""
+def _runs_from_md(s: str, *, italic_all: bool = False, size_half: int = 20, font: str = "Times New Roman", bold_all: bool = False) -> str:
+    """Very small markdown span parser: **bold** *italic* `code` [text](address)."""
     parts: list[tuple[str, str]] = []
     i = 0
-    buf = s or ""
+    buf = _MD_LINK.sub(lambda m: m.group(1) if m.group(1) == m.group(2) else f"{m.group(1)} ({m.group(2)})", s or "")
     while i < len(buf):
         m_b = _MD_BOLD.search(buf, i)
         m_i = _MD_ITAL.search(buf, i)
@@ -234,13 +237,14 @@ def _runs_from_md(s: str, *, italic_all: bool = False, size_half: int = 20) -> s
     for kind, t in parts:
         if not t:
             continue
-        rpr = [f'<w:sz w:val="{size_half}"/>', f'<w:szCs w:val="{size_half}"/>', '<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/>']
+        # Word wants these in this order: fonts, bold, italic, size.
+        face = "Courier New" if kind == "c" else font
+        rpr = [f'<w:rFonts w:ascii="{face}" w:hAnsi="{face}"/>']
+        if bold_all or kind == "b":
+            rpr.append("<w:b/>")
         if italic_all or kind == "i":
             rpr.append("<w:i/>")
-        if kind == "b":
-            rpr.append("<w:b/>")
-        if kind == "c":
-            rpr.append('<w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/>')
+        rpr += [f'<w:sz w:val="{size_half}"/>', f'<w:szCs w:val="{size_half}"/>']
         xml.append(f'<w:r><w:rPr>{"".join(rpr)}</w:rPr><w:t xml:space="preserve">{_xml_t(t)}</w:t></w:r>')
     return "".join(xml) or f'<w:r><w:t xml:space="preserve">{_xml_t(s)}</w:t></w:r>'
 
@@ -248,6 +252,59 @@ def _runs_from_md(s: str, *, italic_all: bool = False, size_half: int = 20) -> s
 def _p(style: str, inner: str, *, jc: str = "") -> str:
     jc_xml = f'<w:jc w:val="{jc}"/>' if jc else ""
     return f'<w:p><w:pPr><w:pStyle w:val="{style}"/>{jc_xml}</w:pPr>{inner}</w:p>'
+
+
+def _cells(line: str) -> list[str]:
+    """The cells of one table line. A pipe written \\| or inside `code` is part of the text."""
+    t = line.strip()
+    t = t[1:] if t.startswith("|") else t
+    t = t[:-1] if t.endswith("|") and not t.endswith("\\|") else t
+    out, buf, code, i = [], "", False, 0
+    while i < len(t):
+        if t[i] == "\\" and t[i + 1: i + 2] == "|":
+            buf, i = buf + "|", i + 2
+            continue
+        if t[i] == "`":
+            code = not code
+        if t[i] == "|" and not code:
+            out.append(buf.strip())
+            buf = ""
+        else:
+            buf += t[i]
+        i += 1
+    return out + [buf.strip()]
+
+
+def _is_table_at(lines: list[str], i: int) -> bool:
+    """A header line with a rule of the same width under it."""
+    if i + 1 >= len(lines) or "|" not in lines[i] or "|" not in lines[i + 1] or not _MD_RULE.match(lines[i + 1]):
+        return False
+    return len(_cells(lines[i])) == len(_cells(lines[i + 1]))
+
+
+def _table(head: list[str], rule: list[str], rows: list[list[str]], *, size_half: int, font: str, width: int) -> str:
+    """A real Word table: header repeated on each page, numbers to the right when the rule says so."""
+    n = len(head)
+    side = lambda k: f'<w:{k} w:val="single" w:sz="4" w:space="0" w:color="A6A6A6"/>'  # noqa: E731
+    jc = ["center" if c.startswith(":") and c.endswith(":") else "right" if c.endswith(":") else "" for c in rule]
+
+    def cell(text: str, j: int, header: bool) -> str:
+        shade = '<w:shd w:val="clear" w:color="auto" w:fill="EDEDED"/>' if header else ""
+        inner = _runs_from_md(re.sub(r"<br\s*/?>", " ", text), size_half=size_half, font=font, bold_all=header)
+        return (f'<w:tc><w:tcPr><w:tcW w:w="{width // n}" w:type="dxa"/>{shade}</w:tcPr>'
+                + _p("Normal", inner, jc=jc[j]) + "</w:tc>")
+
+    out = [
+        '<w:tbl><w:tblPr>', f'<w:tblW w:w="{width}" w:type="dxa"/>',
+        "<w:tblBorders>" + "".join(side(k) for k in ("top", "left", "bottom", "right", "insideH", "insideV")) + "</w:tblBorders>",
+        '<w:tblCellMar><w:left w:w="80" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tblCellMar></w:tblPr>',
+        "<w:tblGrid>" + f'<w:gridCol w:w="{width // n}"/>' * n + "</w:tblGrid>",
+        '<w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>' + "".join(cell(t, j, True) for j, t in enumerate(head)) + "</w:tr>",
+    ]
+    for row in rows:
+        row = (row + [""] * n)[:n]
+        out.append("<w:tr><w:trPr><w:cantSplit/></w:trPr>" + "".join(cell(t, j, False) for j, t in enumerate(row)) + "</w:tr>")
+    return "".join(out) + "</w:tbl>" + _p("Normal", "")
 
 
 def _img_extent(path: Path, max_w_in: float = 3.2) -> tuple[int, int]:
@@ -280,19 +337,33 @@ def _drawing(rid: str, cx: int, cy: int, name: str) -> str:
     )
 
 
-def markdown_to_docx(md: str, dest: Path, media_root: Path) -> Path:
-    """Write an IEEE-ish two-column .docx. Images resolved relative to media_root."""
+def markdown_to_docx(md: str, dest: Path, media_root: Path, *, layout: str = "paper") -> Path:
+    """Write a .docx. Images resolved relative to media_root.
+
+    layout "paper": IEEE-ish, two columns. "page": one column on A4 for everyday documents.
+    Tables stay tables in both.
+    """
+    page = layout == "page"
+    font, base = ("Calibri", 22) if page else ("Times New Roman", 20)
+    table_width = 9700 if page else 4680
+
+    def runs(text: str, **kw) -> str:
+        return _runs_from_md(text, font=font, **kw)
+
     dest.parent.mkdir(parents=True, exist_ok=True)
     images: list[Path] = []
     body_xml: list[str] = []
     in_code = False
     code_buf: list[str] = []
     first = True
-    for raw in (md or "").splitlines():
-        line = raw.rstrip()
+    lines = [x.rstrip() for x in (md or "").splitlines()]
+    at = -1
+    while at + 1 < len(lines):
+        at += 1
+        line = lines[at]
         if line.startswith("```"):
             if in_code:
-                body_xml.append(_p("Code", _runs_from_md("\n".join(code_buf), size_half=16)))
+                body_xml.append(_p("Code", runs("\n".join(code_buf), size_half=16)))
                 code_buf = []
                 in_code = False
             else:
@@ -301,6 +372,27 @@ def markdown_to_docx(md: str, dest: Path, media_root: Path) -> Path:
         if in_code:
             code_buf.append(line)
             continue
+        if _is_table_at(lines, at):
+            head, rule = _cells(line), _cells(lines[at + 1])
+            at += 1
+            rows = []
+            while at + 1 < len(lines) and "|" in lines[at + 1] and lines[at + 1].strip():
+                at += 1
+                rows.append(_cells(lines[at]))
+            body_xml.append(_table(head, rule, rows, size_half=base - 2, font=font, width=table_width))
+            continue
+        item = _MD_LIST.match(line)
+        if item and not line.startswith("**"):
+            depth = min(len(item.group(1).expandtabs(4)) // 2, 4)
+            mark = f"{item.group(3)}." if item.group(3) else "\u2022"
+            left = 360 * (depth + 1)
+            body_xml.append(
+                f'<w:p><w:pPr><w:pStyle w:val="Normal"/><w:tabs><w:tab w:val="left" w:pos="{left}"/></w:tabs>'
+                f'<w:ind w:left="{left}" w:hanging="360"/></w:pPr>{runs(mark, size_half=base)}<w:r><w:tab/></w:r>'
+                f"{runs(item.group(4), size_half=base)}</w:p>")
+            continue
+        if line.startswith(">"):
+            line = line.lstrip("> ").rstrip()
         img = _MD_IMG.search(line)
         if img:
             pth = (media_root / img.group(2)).resolve()
@@ -313,28 +405,28 @@ def markdown_to_docx(md: str, dest: Path, media_root: Path) -> Path:
                 cx, cy = _img_extent(pth)
                 cap = img.group(1) or pth.stem
                 body_xml.append(_p("Normal", _drawing(rid, cx, cy, pth.name), jc="center"))
-                body_xml.append(_p("Caption", _runs_from_md("*" + cap + "*", italic_all=True, size_half=16), jc="center"))
+                body_xml.append(_p("Caption", runs("*" + cap + "*", italic_all=True, size_half=16), jc="center"))
             continue
         if not line.strip():
             continue
         if line.startswith("# "):
-            body_xml.append(_p("Title", _runs_from_md(line[2:].strip(), size_half=28), jc="center"))
+            body_xml.append(_p("Title", runs(line[2:].strip(), size_half=36 if page else 28, bold_all=page), jc="" if page else "center"))
             continue
         if line.lower().startswith("## abstract"):
-            body_xml.append(_p("Heading1", _runs_from_md("Abstract", size_half=20)))
+            body_xml.append(_p("Heading1", runs("Abstract", size_half=20)))
             first = False
             continue
         if line.startswith("### "):
-            body_xml.append(_p("Heading2", _runs_from_md(line[4:].strip(), size_half=20)))
+            body_xml.append(_p("Heading2", runs(line[4:].strip(), size_half=base + 2 if page else 20, bold_all=page)))
             continue
         if line.startswith("## "):
-            body_xml.append(_p("Heading1", _runs_from_md(line[3:].strip(), size_half=22)))
+            body_xml.append(_p("Heading1", runs(line[3:].strip(), size_half=26 if page else 22, bold_all=page)))
             continue
         # Abstract body: small italic (IEEE abstract).
         if any("Abstract" in x and "Heading1" in x for x in body_xml[-2:]):
-            body_xml.append(_p("Abstract", _runs_from_md(line.strip("* "), italic_all=True, size_half=18)))
+            body_xml.append(_p("Abstract", runs(line.strip("* "), italic_all=True, size_half=18)))
             continue
-        body_xml.append(_p("Normal", _runs_from_md(line, size_half=20)))
+        body_xml.append(_p("Normal", runs(line, size_half=base)))
         first = False
 
     sect = (
@@ -342,6 +434,9 @@ def markdown_to_docx(md: str, dest: Path, media_root: Path) -> Path:
         '<w:pgMar w:top="1080" w:right="1080" w:bottom="1080" w:left="1080"/>'
         '<w:cols w:num="2" w:space="720"/>'
         "</w:sectPr>"
+    ) if not page else (
+        '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
+        '<w:pgMar w:top="1100" w:right="1100" w:bottom="1100" w:left="1100"/></w:sectPr>'
     )
     document = (
         f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -367,6 +462,8 @@ def markdown_to_docx(md: str, dest: Path, media_root: Path) -> Path:
     <w:rPr><w:sz w:val="16"/><w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/></w:rPr></w:style>
 </w:styles>
 """
+    if page:
+        styles = styles.replace("Times New Roman", font).replace('<w:pPr><w:jc w:val="center"/><w:spacing w:after="200"/></w:pPr>', '<w:pPr><w:spacing w:after="200"/></w:pPr>')
     rels_extra = []
     for i, pth in enumerate(images, start=1):
         rid = f"rId{i + 4}"

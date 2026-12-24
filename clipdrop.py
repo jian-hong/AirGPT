@@ -6136,16 +6136,24 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 return self._json(400, {"error": "session_id must be a number"})
             fmt = (q.get("format", ["md"])[0] or "md").lower()
-            if fmt not in ("md", "json"):
-                return self._json(400, {"error": "format must be md or json"})
+            if fmt not in ("md", "json", "docx"):
+                return self._json(400, {"error": "format must be md, json or docx"})
             bad = self._chat_tools_guard(sid, write=False)
             if bad:
                 return self._json(bad[0], {"error": bad[1]})
             try:
-                fname, ctype, text = db.export_session(sid, fmt)
+                fname, ctype, text = db.export_session(sid, "md" if fmt == "docx" else fmt)
             except LookupError as e:
                 return self._json(404, {"error": str(e)})
             body = text.encode("utf-8")
+            if fmt == "docx":
+                import tempfile
+
+                import paper_export
+
+                fname, ctype = fname[:-3] + ".docx", _OFFICE_MIME[".docx"]
+                with tempfile.TemporaryDirectory() as tmp:
+                    body = paper_export.markdown_to_docx(text, Path(tmp) / "chat.docx", Path(tmp), layout="page").read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Disposition", f'attachment; filename="{fname}"')

@@ -54,17 +54,19 @@
     paint();
     return btn;
   }
+  // The chat's other settings come with the same answer (ui/sources.js shows the space).
+  function tell(id,space){window.dispatchEvent(new CustomEvent('air:chat-prefs',{detail:{session:id,space:space}}))}
   async function refresh(){
     ensureButton();
     var id=sid();
     if(id===loadedFor)return;
     loadedFor=id;
     saved='';loadFailed=false;paint();
-    if(!id)return;
+    if(!id){tell(0,null);return}
     try{
       var res=await call('GET');
       if(id!==sid())return;                      // the chat changed while this was loading
-      if(res.ok){saved=String(res.body.instructions||'');LIMIT=res.body.limit||LIMIT}
+      if(res.ok){saved=String(res.body.instructions||'');LIMIT=res.body.limit||LIMIT;tell(id,res.body.space||null)}
       else loadFailed=true;
     }catch(e){loadFailed=true}
     // "Off" and "could not find out" are different answers. Forget the chat so the

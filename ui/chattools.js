@@ -43,7 +43,7 @@
   }
 
   function exportChat(format){
-    var sid=curSid(),fmt=format==='json'?'json':'md';
+    var sid=curSid(),fmt=format==='json'||format==='docx'?format:'md';
     if(!sid){say('Open a chat first.');return Promise.resolve(false)}
     return api('/api/sessions/export?session_id='+sid+'&format='+fmt)
       .then(function(r){
@@ -55,7 +55,7 @@
           a.href=URL.createObjectURL(b);a.download=name;
           document.body.appendChild(a);a.click();a.remove();
           setTimeout(function(){URL.revokeObjectURL(a.href)},2000);
-          say('Chat saved as '+(fmt==='json'?'JSON':'Markdown')+'.');
+          say('Chat saved as '+({json:'JSON',docx:'Word'}[fmt]||'Markdown')+'.');
           return true;
         });
       })
@@ -73,6 +73,7 @@
   window.ChatTools={
     fork:fork,forkLatest:forkLatest,exportChat:exportChat,
     exportMarkdown:function(){return exportChat('md')},
+    exportWord:function(){return exportChat('docx')},
     exportJSON:function(){return exportChat('json')}
   };
 
@@ -116,7 +117,7 @@
     share.parentNode.insertBefore(btn,share);
     menu=document.createElement('div');
     menu.className='ctools-menu';menu.hidden=true;menu.setAttribute('role','menu');
-    menu.innerHTML='<button type="button" role="menuitem" data-fmt="md">Markdown</button><button type="button" role="menuitem" data-fmt="json">JSON</button>';
+    menu.innerHTML='<button type="button" role="menuitem" data-fmt="docx">Word</button><button type="button" role="menuitem" data-fmt="md">Markdown</button><button type="button" role="menuitem" data-fmt="json">JSON</button>';
     document.body.appendChild(menu);
     btn.addEventListener('click',function(e){e.stopPropagation();menu.hidden?openMenu():closeMenu(true)});
     menu.addEventListener('click',function(e){

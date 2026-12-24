@@ -133,6 +133,7 @@
       }
       var CT=window.ChatTools,s;
       if((s=sub(CT,['forkLatest'])))add('Fork from latest reply','branch copy split chat',s);
+      if((s=sub(CT,['exportWord'])))add('Export chat as Word','download save docx document',s);
       if((s=sub(CT,['exportMarkdown'])))add('Export chat as Markdown','download save md',s);
       if((s=sub(CT,['exportJSON'])))add('Export chat as JSON','download save data',s);
       if((s=sub(window.Snippets,['open'])))add('Saved prompts','snippets templates reuse',s);
