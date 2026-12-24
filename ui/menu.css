@@ -1,0 +1,10 @@
+/* menu: what the business profile hides (see ui/menu.js). */
+.biz-only{display:none!important}
+body.menu-business .side-nav .biz-only{display:flex!important}
+body.menu-business :is(
+  #workspaceSwitch,#navLabelBuild,#navSecBuild,#navLabelAgents,#navSecAgents,#navLabelPlatform,#navSecPlatform,
+  #bgTasksTopBtn,#openideIdeBtn,[data-pm="connectors"],
+  .sc-nav-item:is([data-panel="agents"],[data-panel="subagents"],[data-panel="git"],[data-panel="invoke"],[data-panel="tools"],[data-panel="hooks"],[data-panel="index"],[data-panel="beta"])
+){display:none!important}
+.apps-biz{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;margin-top:16px}
+.apps-biz .apps-hub-card p{margin:6px 0 12px;color:var(--muted);font-size:13px;line-height:1.5}

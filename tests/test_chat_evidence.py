@@ -221,6 +221,15 @@ def test_a_follow_up_still_has_the_sheet(sales, monkeypatch):
     assert "attached earlier" in seen["prompt"]
 
 
+def test_a_short_follow_up_repeats_the_calculation(sales, monkeypatch):
+    monkeypatch.setattr(cortex_client, "engine_agent_loop", lambda p, **k: {"ok": True, "content": "x"})
+    hist = [{"role": "user", "content": "total amount for Rice in May?"}, {"role": "assistant", "content": "ok"}]
+    evs = list(clipdrop._chat_stream_events("and in March?", "general", hist, threading.Event(), earlier=[sales]))
+    want = _total(lambda r: r[3] == "Rice" and r[0][5:7] == "03")
+    assert f"where Product is Rice and Date is in March: {want:,.2f}" in evs[-1]["analysis"]
+    assert chat_files.follow_up("Write a letter to the bank", "total amount") == ""
+
+
 def test_the_model_can_ask_code_for_another_figure(sales):
     import agent_tools
     import chat_tools

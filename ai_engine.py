@@ -2387,7 +2387,7 @@ ATTACH_NOTE_EARLIER = "It was attached earlier in this chat."
 
 
 def _attachments_block(files: list[dict], question: str = "", *, session_id: int = 0,
-                       earlier: list[dict] | None = None, first_source: int = 1) -> tuple[str, list[dict]]:
+                       earlier: list[dict] | None = None, first_source: int = 1, previous: str = "") -> tuple[str, list[dict]]:
     """One 'Attached files' block for the prompt plus a per-file report.
 
     `files` items: {"name": str, "path": path}. The report lists every file, readable
@@ -2454,6 +2454,9 @@ def _attachments_block(files: list[dict], question: str = "", *, session_id: int
                 if len(sheets) > 6:
                     body += "Not shown: " + ", ".join(sh.name for sh in sheets[6:]) + "\n"
             got = chat_files.compute(question, sheets) if question else []
+            if not got and question:
+                joined = chat_files.follow_up(question, previous)
+                got = chat_files.compute(joined, sheets) if joined else []
             for r_ in got:
                 figures.append(chat_files.say(r_))
                 row.setdefault("figures", []).append(chat_files.say(r_))
@@ -2555,15 +2558,17 @@ def _long_file_parts(session_id: int, path, name: str, question: str, limit: int
 
 
 def gather_evidence(question: str, attachments: list[dict] | None = None, *, earlier: list[dict] | None = None,
-                    session_id: int = 0, space_id: int = 0, force_web: bool = False, web_query: str = "") -> dict:
+                    session_id: int = 0, space_id: int = 0, force_web: bool = False, web_query: str = "",
+                    previous: str = "") -> dict:
     """Everything a turn may lean on, read once: files, the chosen knowledge space, the web.
 
     The web is searched only when `force_web` is set (the person's switch or button), with
     the words in `web_query`. `sources` is what the page shows under the answer.
+    `previous` is the question before this one, for a short follow-up about a sheet.
     """
     out: dict = {"attach_block": "", "report": [], "space_block": "", "web_block": "", "sources": [],
                  "figures": [], "web": None, "space": None}
-    attach, report = _attachments_block(attachments or [], question, session_id=session_id, earlier=earlier)
+    attach, report = _attachments_block(attachments or [], question, session_id=session_id, earlier=earlier, previous=previous)
     out["attach_block"], out["report"] = attach, report
     for row in report:
         out["figures"] += row.get("figures") or []

@@ -118,7 +118,7 @@
       if(fn('toggleSideCollapsed'))add('Show or hide the sidebar','left panel menu collapse expand',call('toggleSideCollapsed'));
       if(fn('showWorkspace')){
         add('Go to Home','chats workspace main',call('showWorkspace','home'));
-        add('Go to Cortex workspace','agent agents cortex',call('showWorkspace','cortex'));
+        if(!(window.AirMenu&&window.AirMenu.business()))add('Go to Cortex workspace','agent agents cortex',call('showWorkspace','cortex'));
       }
       if(fn('setModelTier')){
         [['basic','Basic'],['high','High'],['max','Max']].forEach(function(t){

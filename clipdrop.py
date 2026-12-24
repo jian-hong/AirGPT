@@ -33,6 +33,8 @@ ThreadingHTTPServer.request_queue_size = 128
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
+import menu_profile
+
 import db
 import vault
 from bundle.posture import (
@@ -973,6 +975,7 @@ def _chat_stream_events(
         evidence = ai_engine.gather_evidence(
             ask, attachments, earlier=earlier, session_id=session_id, space_id=space_id,
             force_web=web_search, web_query=web_query,
+            previous=next((str(m.get("content") or "") for m in reversed(history or []) if m.get("role") == "user"), ""),
         )
     try:
         import agent_tools
@@ -5787,6 +5790,7 @@ class Handler(BaseHTTPRequestHandler):
                 "license": lic,
                 "paywall": lic.get("paywall_message", ""),
                 "online": _is_online(),
+                "menu": menu_profile.get(),
                 "ai_rate_limit_sec": AI_RATE_LIMIT_SEC,
                 "has_ai_keys": bool(
                     app_settings.get_public_settings().get("has_any_key")
@@ -7823,7 +7827,10 @@ class Handler(BaseHTTPRequestHandler):
             if not _is_local_host(ip):
                 return self._json(403, {"error": "host only"})
             data = json.loads(self._body().decode() or "{}")
-            out = app_settings.update_settings(data)
+            try:
+                out = app_settings.update_settings(data)
+            except ValueError as e:
+                return self._json(400, {"error": str(e)})
             try:  # a new key means the old refusal no longer applies: try it for real
                 import ai_engine as _ae
                 _ae.clear_cooldown_for_keys(data)
@@ -10294,6 +10301,7 @@ def _wait_for_port(host: str, port: int, *, seconds: float = 20.0) -> bool:
 def main():
     global _firewall_status, AI_AUTO, HOST
     HOST = resolve_bind_host()
+    menu_profile.get()  # decided before the first visit is recorded: is this a new install?
     try:
         import crashlog
         crashlog.install("airgpt")

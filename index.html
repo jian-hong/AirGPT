@@ -32,6 +32,7 @@
 <link rel="stylesheet" href="/ui/phone.css"/>
 <link rel="stylesheet" href="/ui/touch.css"/>
 <link rel="stylesheet" href="/ui/icons.css"/>
+<link rel="stylesheet" href="/ui/menu.css"/>
 <link rel="stylesheet" href="/ui/vendor/katex/katex.min.css"/>
 </head>
 <body>
@@ -110,6 +111,18 @@
       <button type="button" class="nav-item" id="navProjects" onclick="showSideView('projects')">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5v-10z"/></svg>
         Projects
+      </button>
+      <button type="button" class="nav-item biz-only" id="navBizFiles" title="Your documents, with answers and sources" onclick="showRagPage()">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h9l3 3v13H6z"/><path d="M9 10h6M9 14h4"/></svg>
+        Files
+      </button>
+      <button type="button" class="nav-item biz-only" id="navBizApps" title="Apps that work with AirGPT" onclick="showAppsHubPage()">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h6v6H5zM13 5h6v6h-6zM5 13h6v6H5zM13 13h6v6h-6z"/></svg>
+        Apps
+      </button>
+      <button type="button" class="nav-item biz-only" id="navBizSettings" onclick="openSettings()">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>
+        Settings
       </button>
       <button type="button" class="nav-label" id="navLabelBuild" onclick="toggleNavSection('build')" aria-expanded="true">
         Build <span class="chev" id="navChevBuild">▼</span>
@@ -530,6 +543,11 @@
             <label class="settings-check"><input type="checkbox" id="setAiAuto" checked onchange="_aiAutoDirty=true"/> Auto-analyze screenshots when AI mode is on</label>
           </div>
           <div class="settings-section">
+            <h4>Menu</h4>
+            <label class="settings-check"><input type="checkbox" id="setFullMenu" onchange="AirMenu.set(this.checked)"/> Show every tool in the menu</label>
+            <p class="hint">Off: chat, files, projects, apps and settings. On: also code, chip design, agents, hosting and the marketplace.</p>
+          </div>
+          <div class="settings-section">
             <h4>Privacy</h4>
             <p class="hint">Data Sharing: <strong>Off (local-first)</strong> — codebase &amp; prompts stay on this host. Business sync is opt-in later.</p>
             <p class="hint legal-links" id="settingsLegalLinks">
@@ -861,6 +879,7 @@
      Local, not CDN — the app must stay usable with no internet. -->
 <script src="/ui/motion.js"></script>
 <script src="/ui/ext.js"></script>
+<script src="/ui/menu.js"></script>
 <script src="/ui/multiplayer_demo.js"></script>
 <script>
 const $=id=>document.getElementById(id);
@@ -1431,9 +1450,9 @@ const MODES=['general','engineering','finance','ml'];
 const MODE_LABELS={general:'General',engineering:'Engineering',finance:'Finance',ml:'Machine Learning'};
 const MODE_CHIP={general:'General',engineering:'Engineering',finance:'Finance',ml:'Machine Learning'};
 const MODE_BLURBS={
-  general:'Default chat — persistent global memory & understanding about you.',
+  general:'Everyday chat. Remembers what you tell it.',
   engineering:'SerDes, PLL, circuits, and first-principles eng.',
-  finance:'Markets, valuation, risk, and semiconductor equities.',
+  finance:'Prices, costs, cash and company figures.',
   ml:'Models, training, inference, and AI systems.'
 };
 const OLD_MODES=['engineering','ml','finance'];
@@ -1854,7 +1873,9 @@ function projectLastActivity(key){
 }
 function rankedProjects(){
   const mru=mruProjects();
-  return [...MODES].sort((a,b)=>{
+  const shown=window.AirMenu?AirMenu.areas(MODES):MODES;
+  // An area that already holds chats is never hidden.
+  return MODES.filter(k=>shown.includes(k)||k===currentMode()||projectLastActivity(k)).sort((a,b)=>{
     const ta=projectLastActivity(a),tb=projectLastActivity(b);
     if(tb!==ta)return tb-ta;
     const ia=mru.indexOf(a),ib=mru.indexOf(b);
@@ -1934,6 +1955,7 @@ function pickCortexAgentHint(){
   return 'Describe the job - Cortex picks tools. /skill pack to force.';
 }
 function questionOfTheDay(track){
+  if(window.AirMenu?.business())return AirMenu.questions[daySeed()%AirMenu.questions.length];
   const pick=pickStableQotd();
   if(track)trackPref('question',String(pick.i),'open');
   return pick.q;
@@ -2027,7 +2049,7 @@ function toggleProjectMenu(){
 function renderProjectMenu(){
   const menu=$('projectMenu');if(!menu)return;
   const ranked=rankedProjects();
-  const mru=mruProjects().filter(k=>MODE_LABELS[k]);
+  const mru=mruProjects().filter(k=>MODE_LABELS[k]&&ranked.includes(k));
   let html='';
   if(mru.length){
     html+=`<div class="dd-label">Recent</div>`;
@@ -2164,9 +2186,9 @@ function openAdminPanel(e){
   return false;
 }
 const PROJECT_BLURBS={
-  general:'Default chat — persistent global memory & understanding about you.',
+  general:'Everyday chat. Remembers what you tell it.',
   engineering:'SerDes, PLL, circuits, and first-principles eng.',
-  finance:'Markets, valuation, risk, and semiconductor equities.',
+  finance:'Prices, costs, cash and company figures.',
   ml:'Models, training, inference, and AI systems.'
 };
 let _projectsSort='updated';
@@ -2281,7 +2303,8 @@ function showCenterProjects(opts){
     setProject('general',{silent:true,implicit:true});
   }
   const q=questionOfTheDay(true);
-  const invites=[
+  const biz=!!window.AirMenu?.business();
+  const invites=biz?AirMenu.tiles:[
     {id:'clipboard',kicker:'Clipboard',title:'Paste & go',body:'Type or paste a note here. It is saved in this chat.',ico:'i-clipboard'},
     {id:'research',kicker:'Research',title:'Idea → paper',body:'Long markdown, figures, Word + IEEE PDF.',ico:'i-file-text'},
     {id:'rag',kicker:'Build',title:'Knowledge spaces',body:'Ingest, rebuild, Copilot pack, ops amend.',ico:'i-book'},
@@ -2296,7 +2319,7 @@ function showCenterProjects(opts){
     <div class="hero-title">How can I help you today?</div>
     <p class="hero-sub qotd" id="centerQotd">${esc(q)}</p>
     <div class="invite-section">
-      <div class="projects-label">Try something</div>
+      <div class="projects-label">${biz?'Start here':'Try something'}</div>
       <div class="invite-grid">${invites.map(inv=>`
         <button type="button" class="invite-card" data-invite="${inv.id}">
           <div class="inv-head"><span class="inv-ico" aria-hidden="true">${airIco(inv.ico)}</span><div class="inv-kicker">${esc(inv.kicker)}</div></div>
@@ -2310,6 +2333,8 @@ function showCenterProjects(opts){
     card.onclick=()=>{
       const id=card.dataset.invite;
       if(id==='clipboard')$('input')?.focus();
+      else if(id==='attach')$('fileIn')?.click();
+      else if(id==='apps')showAppsHubPage();
       else if(id==='research')showResearchPage();
       else if(id==='rag')showRagPage();
       else if(id==='projects')showSideView('projects');
@@ -3499,6 +3524,8 @@ function updateSideNav(){
   $('navHub')?.classList.toggle('on',sideView==='hub');
   $('navDocs')?.classList.toggle('on',sideView==='docs');
   $('navLocalPorts')?.classList.toggle('on',sideView==='apps');
+  $('navBizApps')?.classList.toggle('on',sideView==='apps');
+  $('navBizFiles')?.classList.toggle('on',onRag);
   $('navMarket')?.classList.toggle('on',sideView==='marketplace');
   $('navHosting')?.classList.toggle('on',sideView==='hosting');
   $('navSeek')?.classList.toggle('on',sideView==='seek');
@@ -6399,6 +6426,7 @@ async function showAppsHubPage(quiet){
   let pkgs={apps:[],ok:false};
   try{d=await api('/api/apps').then(r=>r.json())}catch(e){}
   try{pkgs=await api('/api/cortex/apps').then(r=>r.json())}catch(e){}
+  if(window.AirMenu?.business()){$('chat').innerHTML=businessAppsHtml(d.apps||[]);return}
   const conflicts=(d.port_conflicts_in_registry||[]).length
     ?`<p class="hint" style="color:#e6b84d">Registry port conflict: ${(d.port_conflicts_in_registry||[]).join(', ')}</p>`:'';
   const cards=(d.apps||[]).map(a=>{
@@ -6449,8 +6477,21 @@ async function showAppsHubPage(quiet){
     <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:14px 0 8px">Local ports</h3>
     ${conflicts}
     <div class="apps-hub-grid">${cards}</div>
-    <p class="hint" style="margin-top:14px">Canonical: AirGPT :${location.port||8765} · DMS v1 :3000 · Cortex/DMS v2 :8010 · LTX-2 :8020 · OpenFree :20128 · vLLM :8001 · Colibri :8002</p>
+    <p class="hint" style="margin-top:14px">Canonical: AirGPT :${location.port||8765} · DMS v1 :3000 · Cortex/DMS v2 :8010 · LTX-2 :8021 · Cortex Crew :8020 · DropConvert :8790 · OpenFree :20128 · vLLM :8001 · Colibri :8002</p>
   </div>`;
+}
+// The Apps page of the business menu: what each app is for and one button. No ports or folders.
+function businessAppsHtml(apps){
+  const cards=apps.filter(a=>a.audience==='business').map(a=>{
+    const act=a.running
+      ?`<button type="button" class="btn primary" data-call="appsHubOpen" data-arg="${esc(a.id)}">Open</button>`
+      :a.can_start?`<button type="button" class="btn primary" data-call="appsHubOpen" data-arg="${esc(a.id)}">Start and open</button>`
+      :`<p class="ah-blocked-reason">Not running. ${esc(a.launch_hint||'Start it on this PC, then check again.')}</p><button type="button" class="btn" data-call="showAppsHubPage" data-arg="1">Check again</button>`;
+    return `<div class="apps-hub-card" data-app="${esc(a.id)}"><div class="ah-top"><h4>${esc(a.name)}</h4><span class="ah-badge" data-slot="badge" data-state="${a.running?'on':'off'}">${a.running?'Running':'Off'}</span></div>
+      <p>${esc(a.about||'')}</p><div class="ah-actions">${act}</div></div>`;
+  }).join('');
+  return `<div class="cortex-page chat-page-enter"><div class="netie-hero"><div class="netie-hero-top"><h2>Apps</h2></div>
+    <p class="netie-tag">Apps on this PC that work with AirGPT.</p></div><div class="apps-biz">${cards||'<p class="hint">No apps yet.</p>'}</div></div>`;
 }
 function cortexPkgCardHtml(a){
   const about=a.about||{};
@@ -12452,6 +12493,7 @@ function _flushStreamPaint(){
   scrollChatIfPinned();
 }
 function beginStreamUi(userText){
+  if(!$('uploadProg')?.classList.contains('warn'))showUploadNotes([]);   // "1,000 rows" has been read by now
   hideThinking();
   _cotStreamStart=Date.now();
   _cotHadReasoning=false;
@@ -13397,6 +13439,7 @@ async function pullInfo(){
   try{
     const d=await fetchJson('/api/info');
     info=d;
+    window.AirMenu?.apply(d.menu);
     window._backendAlive=true;
     try{if(window.MP&&MP.onInfoPayload)MP.onInfoPayload(d)}catch(e){}
     if(prevAlive===false){
@@ -13891,7 +13934,8 @@ function showUploadProgress(name,i,n,frac){
 function showUploadNotes(lines){
   const el=$('uploadProg');if(!el)return;
   if(!lines.length){el.hidden=true;el.innerHTML='';return}
-  el.classList.add('warn');el.hidden=false;
+  // Plain news ("1,000 rows") is not a warning.
+  el.classList.toggle('warn',lines.some(l=>/not added|cannot read|already added/.test(l)));el.hidden=false;
   el.innerHTML=lines.map(l=>`<div>${esc(l)}</div>`).join('')+'<button type="button" class="up-x" aria-label="Dismiss" onclick="showUploadNotes([])">×</button>';
 }
 // Returns {ids}: the stored message id of each document that was added, so the question can name them.

@@ -47,6 +47,8 @@
       last.classList.add('turn-last-ai');
       var prev=rows.length>1?rows[rows.length-2]:null;
       if(prev&&prev.dataset.ai!=='1')prev.classList.add('turn-last-user');
+      // The last reply just grew by its "Look on the web" row: keep the end in view.
+      try{if(typeof scrollChatIfPinned==='function')scrollChatIfPinned()}catch(e){}
     }else{
       last.classList.add('turn-last-user','turn-no-reply');
     }

@@ -16,6 +16,8 @@
   var webUrl=function(u){return /^https?:\/\//i.test(String(u||''))?String(u):''};
   var host=function(u){try{return new URL(u).hostname.replace(/^www\./,'')}catch(e){return ''}};
 
+  var cap=function(t){t=String(t);return t.charAt(0).toUpperCase()+t.slice(1)};
+
   // --- under a reply -------------------------------------------------------------------
   function row(s){
     var u=webUrl(s.url),t=h(s.title||'Source');
@@ -30,7 +32,7 @@
     if(x){
       var w=x.web,list=x.sources||[];
       if(w)out+='<p class="src-web">'+(w.ok?'Searched the web for ':'Tried to search the web for ')+'<q>'+h(w.query)+'</q>'+
-        (w.ok?'':'. '+h(String(w.error||'It gave nothing'))+'.')+'</p>';
+        (w.ok?'':'. '+h(cap(w.error||'it gave nothing'))+'.')+'</p>';
       if(x.space&&!x.space.found)out+='<p class="src-web">Nothing in '+h(x.space.name)+' matched this question.</p>';
       if(list.length)out+='<details class="src-box"><summary>'+(list.length===1?'1 source':list.length+' sources')+'</summary><ol>'+list.map(row).join('')+'</ol></details>';
     }

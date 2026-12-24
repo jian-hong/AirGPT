@@ -229,7 +229,7 @@ def say(r: dict) -> str:
     sheet = f"sheet {r['sheet']} in {r['file']}" if str(r["file"]).lower().endswith((".xlsx", ".xlsm")) else str(r["file"])
     basis = f"{r['rows_used']:,} of {r['rows_total']:,} rows, {sheet}"
     if r.get("left_out"):
-        basis += f", {r['left_out']} total row{'s' if r['left_out'] > 1 else ''} not counted again"
+        basis += f", without the {'total rows' if r['left_out'] > 1 else 'total row'} already in it"
     if r.get("not_numbers"):
         basis += f", {r['not_numbers']:,} cells that are not numbers left out"
     if "groups" in r:
@@ -238,7 +238,7 @@ def say(r: dict) -> str:
         rows = "\n".join(f"{i}. {g}: {_fmt(v, r.get('cents'))}" if r.get("ranked") else f"- {g}: {_fmt(v, r.get('cents'))}" for i, (g, v) in enumerate(r["groups"], 1))
         more = r["groups_total"] - len(r["groups"])
         return (f"{r['what'][0].upper()}{r['what'][1:]} by {r['group_by']}{cond}:\n{rows}"
-                + (f"\n({more:,} more not listed)" if more > 0 else "") + f"\n({basis})")
+                + (f"\n({more:,} more not listed)" if more > 0 else "") + f"\n\n({basis})")
     if r["value"] is None:
         return f"No rows match{cond} ({basis})."
     return f"{r['what'][0].upper()}{r['what'][1:]}{cond}: {_fmt(r['value'], r.get('cents'))} ({basis})"
@@ -407,6 +407,20 @@ def _not_used(q: str, sh: Sheet, filters: list) -> list[str]:
         left = left.replace(own.casefold(), " ")
     words = re.findall(r"(?<![\w-])[a-z][a-z'-]{2,}(?![\w-])", left)
     return list(dict.fromkeys(w for w in words if w not in _FILLER and w not in _MONTHS and w.rstrip("s") not in _FILLER))[:5]
+
+
+_FOLLOW = re.compile(r"^\s*(?:and|what about|how about|same for|dan|bagaimana dengan|\u90a3|\u90a3\u4e48)\b", re.I)
+
+
+def follow_up(question: str, previous: str) -> str:
+    """"and in March?" after "which product sold best?" is the earlier question with a month.
+    Returns the joined question, or "" when this is not a short follow-up."""
+    if not previous or len(question) > 60 or not _FOLLOW.match(question):
+        return ""
+    prev, low = previous, question.casefold()
+    if any(re.search(rf"(?<!\w){m}(?!\w)", low) for m in _MONTHS) or re.search(r"\b(?:19|20)\d\d\b", low):
+        prev = re.sub(r"(?<!\w)(?:in|for|during)\s+(?:" + "|".join(_MONTHS) + r"|(?:19|20)\d\d)(?:\s+(?:19|20)\d\d)?(?!\w)", " ", prev, flags=re.I)
+    return prev.rstrip(" ?.!") + " " + _FOLLOW.sub("", question).strip()
 
 
 def compute(question: str, sheets: list[Sheet]) -> list[dict]:
