@@ -5,6 +5,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 HTML = (ROOT / "index.html").read_text(encoding="utf-8")
 PREFS = (ROOT / "ui" / "chatprefs.js").read_text(encoding="utf-8")
+BASE_CSS = (ROOT / "ui" / "base.css").read_text(encoding="utf-8")
 
 
 class ClarityUiTests(unittest.TestCase):
@@ -21,7 +22,9 @@ class ClarityUiTests(unittest.TestCase):
 
     def test_manual_mode_is_explained(self):
         self.assertIn('id="manualNote"', HTML)
-        self.assertIn("mode-manual #modelDd", HTML)
+        # AIRGPT-UI-03 (#108) moved the style rule from index.html to ui/base.css.
+        self.assertIn('<link rel="stylesheet" href="/ui/base.css"/>', HTML)
+        self.assertIn("mode-manual #modelDd", BASE_CSS)
 
     def test_web_search_has_visible_state(self):
         self.assertIn('id="webChip"', HTML)

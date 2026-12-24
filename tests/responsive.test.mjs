@@ -6,6 +6,13 @@ import fs from 'node:fs';
 
 const read = (p) => fs.readFileSync(new URL('../' + p, import.meta.url), 'utf8');
 const html = read('index.html');
+// AIRGPT-UI-03 (#108) moved every style rule out of index.html into ui/*.css. Style
+// assertions read the stylesheet that holds the rule; markup and script stay on html.
+const baseCss = read('ui/base.css');
+
+test('index.html links ui/base.css, so the style checks below reach the page', () => {
+  assert.match(html, /<link rel="stylesheet" href="\/ui\/base\.css"\/>/);
+});
 const phone = read('ui/phone.css').replace(/\/\*[\s\S]*?\*\//g, '');
 const ide = read('OpenIDE/ui/openide.css');
 
@@ -16,11 +23,11 @@ test('OpenIDE: a phone gets one column, and collapsed rails cannot undo the sing
 });
 
 test('tablet: an open sidebar floats over the chat between 761 and 960px', () => {
-  assert.match(html, /@media\(min-width:761px\) and \(max-width:960px\)\{[^}]*\.app:not\(\.side-collapsed\)[^}]*grid-template-columns:0 minmax\(0,1fr\)\}[\s\S]*?\.app:not\(\.side-collapsed\) \.side\{position:absolute/);
+  assert.match(baseCss, /@media\(min-width:761px\) and \(max-width:960px\)\{[^}]*\.app:not\(\.side-collapsed\)[^}]*grid-template-columns:0 minmax\(0,1fr\)\}[\s\S]*?\.app:not\(\.side-collapsed\) \.side\{position:absolute/);
 });
 
 test('the Thinking button and the Manual/AI cue stay at 900px and below', () => {
-  const block = html.match(/@media\(max-width:900px\)\{[\s\S]*?\n\}/)[0];
+  const block = baseCss.match(/@media\(max-width:900px\)\{[\s\S]*?\n\}/)[0];
   assert.ok(!/\.think-btn\{display:none\}/.test(block));
   assert.ok(!/\.ai-switch-label\{display:none\}/.test(block));
   assert.match(block, /\.ai-switch-label:not\(\.on\)\{display:none\}/);
@@ -55,7 +62,7 @@ test('Background tasks panel closes on Escape and outside click and stops above 
 });
 
 test('OpenForge Design button does not stretch in the flex column', () => {
-  assert.match(html, /\.forge-left \.btn\{flex:none\}/);
+  assert.match(baseCss, /\.forge-left \.btn\{flex:none\}/);
 });
 
 test('login dialog: host block hidden when joining, passcode field has no stray margin', () => {

@@ -52,6 +52,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # tests/ui/test_css_extraction.py reads the pre-UI-03 index.html from UI-03's
+      # parent commit. The checkout above is depth 1, so fetch that one commit (#123).
+      - name: Fetch the UI-03 baseline commit
+        run: git fetch --no-tags --depth=1 origin 767a79a1083257bf4ab3cdaec35d8b87201bd7a6
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
@@ -142,6 +147,22 @@ jobs:
         run: |
           python tests/RAG/regen_latest.py --check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  # Browser-free node tests (#123). SEC-BASE-03 widens this job to every
+  # tests/*.test.mjs; until then it runs only the files that need no browser,
+  # no npm install and no network.
+  node-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: node --test (browser-free files)
+        run: node --test tests/chat_shell.test.mjs tests/responsive.test.mjs
 
   # READY-03. Loopback bind, tunnel opt-in, lock file, and the bundle wizard.
   # Real processes, not a skipped Linux install. pip-audit fails the job on a
