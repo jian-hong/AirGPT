@@ -175,7 +175,6 @@ def chat(lane, monkeypatch):
     )
     monkeypatch.setattr(ai_engine, "load_skill_pack", lambda mode: "")
     monkeypatch.setattr(ai_engine, "route_request", lambda *a, **k: {"complexity": "high"})
-    monkeypatch.setattr(ai_engine, "_wants_web", lambda q: False)
     monkeypatch.setattr(ai_engine, "_finish_chat_side_effects", lambda **k: effects.append(k))
     lane.effects = effects
     return lane
