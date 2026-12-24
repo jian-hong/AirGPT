@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import model_table
 from config import DATA_DIR, ROOT
 
 RUNS_DIR = DATA_DIR / "research" / "runs"
@@ -389,8 +390,8 @@ def _cascade_chat(
     last_err = ""
     goog = (env.get("GOOGLE_API_KEY") or "").strip()
     g_hops: list[tuple[str, dict[str, Any]]] = [
-        ("gemini-3.5-flash", {"thinkingConfig": {"thinkingBudget": 0}}),
-        ("gemini-3.6-flash", {"thinkingConfig": {"thinkingLevel": "MINIMAL"}}),
+        (model_table.model_id("google_research", env), {"thinkingConfig": {"thinkingLevel": "MINIMAL"}}),
+        (model_table.model_id("google", env), {}),
     ]
     for gmodel, extra_cfg in g_hops:
         if not goog:
@@ -398,7 +399,6 @@ def _cascade_chat(
         try:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{gmodel}:generateContent"
             gen_cfg: dict[str, Any] = {
-                "temperature": 0.2,
                 "maxOutputTokens": max(min(int(max_tokens), 8192), 2048),
             }
             gen_cfg.update(extra_cfg)
@@ -454,7 +454,7 @@ def _cascade_chat(
             (
                 "https://api.groq.com/openai/v1/chat/completions",
                 groq,
-                "llama-3.1-8b-instant",
+                model_table.model_id("groq_fast"),
                 "groq",
             )
         )
@@ -464,7 +464,7 @@ def _cascade_chat(
             (
                 "https://openrouter.ai/api/v1/chat/completions",
                 ork,
-                "google/gemini-2.5-flash",
+                model_table.model_id("openrouter_gemini", env),
                 "openrouter",
             )
         )

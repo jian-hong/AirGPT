@@ -7,6 +7,8 @@
 <meta name="theme-color" content="#0a0a0a"/>
 <title>AirGPT</title>
 <link rel="manifest" href="/manifest.json"/>
+<link rel="icon" type="image/png" href="/ui/icon-192.png"/>
+<link rel="apple-touch-icon" href="/ui/icon-180.png"/>
 <script src="/ui/sanitize.js"></script>
 <link rel="stylesheet" href="/OpenIDE/ui/openide.css"/>
 <!-- Materials, type scale, and the reduced-motion / transparency / contrast rules.
@@ -668,6 +670,10 @@
             <label class="hint" for="setDeepSeek">DeepSeek key</label>
             <div class="field-row"><input id="setDeepSeek" class="side-search" placeholder="sk-…" autocomplete="off" type="password" data-key="DEEPSEEK_API_KEY"/><button type="button" class="field-eye" onclick="toggleKeyVis('setDeepSeek',this)" title="Show or hide the DeepSeek key" aria-label="Show or hide the DeepSeek key">👁</button><span class="field-tick" id="tickDeepSeek">✓</span></div>
             <button class="btn primary" onclick="saveSettings()">Save</button>
+          </div>
+          <div class="settings-section">
+            <h4>Models in use</h4>
+            <div id="scModelList" class="sc-list"><div class="hint">Loading…</div></div>
           </div>
           <div class="settings-section">
             <h4>Other ways to connect</h4>
@@ -6449,7 +6455,7 @@ async function showAppsHubPage(quiet){
     <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:14px 0 8px">Local ports</h3>
     ${conflicts}
     <div class="apps-hub-grid">${cards}</div>
-    <p class="hint" style="margin-top:14px">Canonical: AirGPT :${location.port||8765} · DMS v1 :3000 · Cortex/DMS v2 :8010 · LTX-2 :8020 · OpenFree :20128 · vLLM :8001 · Colibri :8002</p>
+    <p class="hint" style="margin-top:14px">Canonical: ${(d.apps||[]).filter(a=>a.kind!=='surface').map(a=>esc(a.name)+' :'+esc(String(a.kind==='self'?(location.port||a.port):a.port))).join(' · ')}</p>
   </div>`;
 }
 function cortexPkgCardHtml(a){
@@ -12750,8 +12756,17 @@ $('mShare').onclick=async()=>{
 $('modal').onclick=e=>{if(e.target===$('modal'))closeModal()};
 $('qrModal').onclick=e=>{if(e.target===$('qrModal'))closeQrModal()};
 
+// The names come from model_table.py on the server, so the page never carries its own copy.
+async function loadModelList(){
+  const box=$('scModelList');if(!box)return;
+  const j=await fetchJson('/api/models').catch(()=>null);
+  if(!j||!j.models){box.innerHTML='<div class="hint">Could not load the model list.</div>';return}
+  box.innerHTML=j.models.map(m=>`<div class="hint">${esc(m.provider)}, ${esc(m.use)}: <code>${esc(m.model)}</code></div>`).join('')
+    +`<div class="hint">Names checked against each vendor's documentation on ${esc(j.models[0].checked)}.</div>`;
+}
 async function openSettings(panel){
   $('settingsModal').classList.add('open');
+  loadModelList();
   showSettingsPanel(panel||localStorage.getItem('airgpt_settings_panel')||'network');
   refreshTasteLine();
   const [s,l,st]=await Promise.all([
@@ -14401,6 +14416,7 @@ async function tryQrAutoLogin(){
 })();
 </script>
 <script src="/OpenIDE/ui/openide.js"></script>
+<script src="/ui/share_in.js"></script>
 <script src="/ui/promptlens.js"></script>
 <script src="/ui/phone.js"></script>
 <script src="/ui/chattools.js"></script>
