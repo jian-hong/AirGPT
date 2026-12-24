@@ -2,6 +2,34 @@
 
 Append-only. Never edited, only added to. Newest first.
 
+## 2026-12-24 -- Chat brought up to date: money, offline, whole-file sums, sources, versions, business menu
+
+- Money: `$5,000 to $6,200` is text again. A dollar sign opens maths only when
+  what follows looks like maths (`tests/money.test.mjs`).
+- Offline: marked, DOMPurify, KaTeX, mermaid, html2canvas, the Monaco editor
+  and the two fonts are pinned copies in `ui/vendor/` (`scripts/vendor_ui.py
+  --check`, `VENDOR.json`, licences in `THIRD_PARTY_NOTICES.md`). The page asks
+  no other host for anything (`tests/offline_page.test.mjs`). A model on this
+  PC or network answers with no internet. `/p2p` still loads PeerJS (P18).
+- Web: nothing goes to a search engine unless Web search is on or the person
+  presses "Look on the web", which shows the exact words first. Markers and
+  file text are never sent. Result addresses come back with the answer.
+- Files: sums, averages, counts and rankings over a sheet are worked out by
+  code over every row (`chat_files.py`), and the reply says how many rows of
+  which sheet. A question it cannot match exactly gets no figure. A file that
+  does not fit is indexed for that chat instead of being cut. pptx, eml, rtf
+  and html can be read; kinds that cannot be read are no longer offered.
+- Sources: a reply lists the files, passages and web pages it used. A chat can
+  be tied to one knowledge space.
+- Versions: editing any question, or asking again, keeps the older version,
+  with arrows to switch (`chat_versions.py`). Nothing is deleted.
+- Word: tables, lists and links survive, and a whole chat can be saved as docx.
+- Menu: new installs show Chat, Projects, Files, Apps and Settings. One switch
+  in Settings > General shows every tool. Installs in use keep their menu.
+- Apps: Cortex Crew (8020) and DropConvert (8790) are listed. LTX-2 Video moved
+  from 8020 to 8021.
+- The README names the same version as the app (`APP_VERSION`, with a test).
+
 ## 2026-12-02 -- RAG-RR-01 and RAG-CITE-01: blended rerank, grounded citations (#95 #96)
 
 - PR #90 (`claude/bold-thompson-botaig`) is superseded. It is not an ancestor

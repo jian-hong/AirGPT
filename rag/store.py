@@ -442,17 +442,31 @@ def create_space(
         return _row(row)  # type: ignore[return-value]
 
 
+# A space made for the files of one chat (chat_files.py). Not a space the person made, so
+# it is not listed, counted or offered anywhere.
+_NOT_CHAT_SPACE = "json_extract(config,'$.chat_session') IS NULL"
+
+
+def chat_spaces(session_id: int | None = None) -> list[dict]:
+    """The hidden spaces that hold the files of one chat (or of every chat)."""
+    init()
+    q = "SELECT * FROM knowledge_spaces WHERE json_extract(config,'$.chat_session')"
+    with _conn() as conn:
+        rows = conn.execute(q + "=?", (int(session_id),)).fetchall() if session_id else conn.execute(q + " IS NOT NULL").fetchall()
+        return [_row(r) for r in rows]  # type: ignore[misc]
+
+
 def list_spaces(*, include_archived: bool = False, limit: int = 100) -> list[dict]:
     init()
     with _conn() as conn:
         if include_archived:
             rows = conn.execute(
-                "SELECT * FROM knowledge_spaces ORDER BY updated_at DESC LIMIT ?",
+                f"SELECT * FROM knowledge_spaces WHERE {_NOT_CHAT_SPACE} ORDER BY updated_at DESC LIMIT ?",
                 (min(limit, 200),),
             ).fetchall()
         else:
             rows = conn.execute(
-                "SELECT * FROM knowledge_spaces WHERE archived=0 ORDER BY updated_at DESC LIMIT ?",
+                f"SELECT * FROM knowledge_spaces WHERE archived=0 AND {_NOT_CHAT_SPACE} ORDER BY updated_at DESC LIMIT ?",
                 (min(limit, 200),),
             ).fetchall()
         out = []

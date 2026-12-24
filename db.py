@@ -107,6 +107,8 @@ def init_db() -> None:
             conn.execute("ALTER TABLE messages ADD COLUMN session_id INTEGER DEFAULT 0")
         if "attachment_ids" not in cols:  # JSON list of the files sent with a question; NULL = saved before this existed
             conn.execute("ALTER TABLE messages ADD COLUMN attachment_ids TEXT")
+        if "extras" not in cols:  # JSON for a reply: its sources, the web words sent, the figures worked out
+            conn.execute("ALTER TABLE messages ADD COLUMN extras TEXT")
         # migrate chat_sessions
         scols = {r[1] for r in conn.execute("PRAGMA table_info(chat_sessions)").fetchall()}
         for col, sql in (
@@ -187,6 +189,10 @@ def _row_to_dict(row: sqlite3.Row) -> dict:
     d.setdefault("vision_cache", "")
     d.setdefault("ai_category", "")
     d.setdefault("session_id", 0)
+    try:
+        d["extras"] = json.loads(d["extras"]) if d.get("extras") else None
+    except ValueError:
+        d["extras"] = None
     return d
 
 
@@ -924,7 +930,7 @@ def search_messages_and_sessions(query: str = "", date_filter: str = "", limit: 
             msg_sql = (
                 "SELECT m.*, s.title as session_title FROM messages m "
                 "LEFT JOIN chat_sessions s ON s.id = m.session_id "
-                f"WHERE ({msg_clauses})"
+                f"WHERE COALESCE(m.session_id,0)>=0 AND ({msg_clauses})"
             )
             msg_args: list = []
             for like in likes:
@@ -952,7 +958,7 @@ def search_messages_and_sessions(query: str = "", date_filter: str = "", limit: 
                 _row_to_dict(r) for r in conn.execute(
                     "SELECT m.*, s.title as session_title FROM messages m "
                     "LEFT JOIN chat_sessions s ON s.id = m.session_id "
-                    "WHERE date(m.created_at, 'unixepoch', 'localtime') = ? "
+                    "WHERE COALESCE(m.session_id,0)>=0 AND date(m.created_at, 'unixepoch', 'localtime') = ? "
                     "ORDER BY m.id DESC LIMIT ?",
                     (day, limit),
                 ).fetchall()
@@ -990,7 +996,7 @@ def get_today_messages() -> list[dict]:
     today = datetime.now().strftime("%Y-%m-%d")
     with _lock, _connect() as conn:
         rows = conn.execute(
-            "SELECT * FROM messages ORDER BY id ASC",
+            "SELECT * FROM messages WHERE COALESCE(session_id,0)>=0 ORDER BY id ASC",
         ).fetchall()
     out = []
     for r in rows:
@@ -1140,6 +1146,7 @@ def _drop_chat_prefs(conn, session_id: int) -> None:
     """A deleted chat takes its custom instructions with it (table is created lazily)."""
     try:
         conn.execute("DELETE FROM session_prefs WHERE session_id=?", (int(session_id),))
+        conn.execute("DELETE FROM session_space WHERE session_id=?", (int(session_id),))
     except sqlite3.OperationalError:
         pass  # table never created: nothing to remove
 
@@ -1156,13 +1163,26 @@ def delete_session(session_id: int) -> bool:
     _forget_chat_memory({int(session_id)})
     with _lock, _connect() as conn:
         ids = [int(r[0]) for r in conn.execute("SELECT id FROM messages WHERE session_id=?", (session_id,)).fetchall()]
-    for mid in ids:
+    import chat_versions
+
+    for mid in ids + chat_versions.message_ids(int(session_id)):
         delete_message(mid)
+    chat_versions.forget(int(session_id))
     with _lock, _connect() as conn:
         conn.execute("DELETE FROM chat_sessions WHERE id=?", (session_id,))
         _drop_chat_prefs(conn, session_id)
         conn.commit()
+    _drop_chat_files(int(session_id))
     return True
+
+
+def _drop_chat_files(session_id: int | None) -> None:
+    """The index made for a chat's long files goes with the chat."""
+    try:
+        import chat_files
+    except ImportError:
+        return
+    chat_files.drop_chat_space(session_id)
 
 
 def clear_all_messages() -> int:
@@ -1175,6 +1195,10 @@ def clear_all_messages() -> int:
         conn.execute("DELETE FROM seen_hashes")
         conn.commit()
     _purge_orphan_media()
+    _drop_chat_files(None)
+    import chat_versions
+
+    chat_versions.forget(None)
     return len(ids)
 
 
@@ -1269,6 +1293,13 @@ def get_messages_before(session_id: int, before_id: int, limit: int = 60) -> lis
     return [_row_to_dict(r) for r in reversed(rows)]
 
 
+def set_message_extras(msg_id: int, extras: dict | None) -> None:
+    """What the page shows under a reply: sources, web words, figures."""
+    with _lock, _connect() as conn:
+        conn.execute("UPDATE messages SET extras=? WHERE id=?", (json.dumps(extras, ensure_ascii=False) if extras else None, int(msg_id)))
+        conn.commit()
+
+
 def set_message_ai_info(msg_id: int, *, model: str = "", status: str = "") -> None:
     """Record which model wrote a reply, and whether it was cut short ('stopped')."""
     with _lock, _connect() as conn:
@@ -1282,13 +1313,15 @@ def set_message_ai_info(msg_id: int, *, model: str = "", status: str = "") -> No
 def get_media_messages(limit: int = 200) -> list[dict]:
     with _lock, _connect() as conn:
         rows = conn.execute(
-            "SELECT * FROM messages WHERE kind IN ('image','video','file') ORDER BY id DESC LIMIT ?",
+            "SELECT * FROM messages WHERE COALESCE(session_id,0)>=0 AND kind IN ('image','video','file') ORDER BY id DESC LIMIT ?",
             (limit,),
         ).fetchall()
     return [_row_to_dict(r) for r in reversed(list(rows))]
 
 
 def get_messages(since_id: int = 0, limit: int = 500, session_id: int | None = None) -> list[dict]:
+    # A negative session_id marks a row of an older version of a chat (chat_versions.py):
+    # it is never part of "all messages".
     with _lock, _connect() as conn:
         if since_id:
             if session_id is not None:
@@ -1298,7 +1331,7 @@ def get_messages(since_id: int = 0, limit: int = 500, session_id: int | None = N
                 ).fetchall()
             else:
                 rows = conn.execute(
-                    "SELECT * FROM messages WHERE id>? ORDER BY id ASC LIMIT ?",
+                    "SELECT * FROM messages WHERE id>? AND COALESCE(session_id,0)>=0 ORDER BY id ASC LIMIT ?",
                     (since_id, limit),
                 ).fetchall()
         elif session_id is not None:
@@ -1309,7 +1342,7 @@ def get_messages(since_id: int = 0, limit: int = 500, session_id: int | None = N
             rows = list(reversed(rows))
         else:
             rows = conn.execute(
-                "SELECT * FROM messages ORDER BY id DESC LIMIT ?",
+                "SELECT * FROM messages WHERE COALESCE(session_id,0)>=0 ORDER BY id DESC LIMIT ?",
                 (limit,),
             ).fetchall()
             rows = list(reversed(rows))
@@ -1342,6 +1375,13 @@ def delete_message(msg_id: int) -> bool:
                 "SELECT 1 FROM messages WHERE filepath=? OR thumb=? LIMIT 1", (rel, rel)
             ).fetchone()
         }
+    if row["filepath"] and row["filepath"] not in still_used:
+        try:
+            import chat_files
+
+            chat_files.drop_file(DATA_DIR / row["filepath"])
+        except Exception as e:  # the file itself is still removed below
+            print(f"[chat-files] index not removed: {str(e)[:120]}")
     for rel in (row["filepath"], row["thumb"]):
         if rel and rel not in still_used:
             p = DATA_DIR / rel.replace("/", "\\") if "\\" not in rel else DATA_DIR / rel
@@ -1393,6 +1433,7 @@ def fork_session(session_id: int, upto_message_id: int) -> dict:
         if text:
             chat_prefs.set(nid, text)
             prefs_note["instructions_copied"] = True
+        chat_prefs.set_space(nid, chat_prefs.space(int(session_id)))
     except Exception as e:  # the fork exists; say the instructions did not come with it
         prefs_note = {"instructions_copied": False, "instructions_error": str(e)[:160]}
     for m in rows:
@@ -1407,9 +1448,10 @@ def fork_session(session_id: int, upto_message_id: int) -> dict:
             continue
         with _lock, _connect() as conn:
             conn.execute(
-                "UPDATE messages SET created_at=?, ai_status=?, ai_analysis=?, ai_model=?, ai_category=? WHERE id=?",
+                "UPDATE messages SET created_at=?, ai_status=?, ai_analysis=?, ai_model=?, ai_category=?, "
+                "extras=(SELECT extras FROM messages WHERE id=?) WHERE id=?",
                 (m["created_at"], m.get("ai_status") or "none", m.get("ai_analysis") or "",
-                 m.get("ai_model") or "", m.get("ai_category") or "", c["id"]),
+                 m.get("ai_model") or "", m.get("ai_category") or "", m["id"], c["id"]),
             )
             conn.commit()
     sess = get_session(nid) or new

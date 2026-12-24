@@ -53,11 +53,43 @@
       "open": "browser"
     },
     {
-      "id": "ltx2",
-      "name": "LTX-2 Video",
+      "id": "crew",
+      "name": "Cortex Crew",
       "port": 8020,
       "health": "/health",
       "url": "http://127.0.0.1:8020/",
+      "cwd": "D:/Cortex",
+      "start": [
+        "pwsh",
+        "-NoProfile",
+        "-File",
+        "scripts/start_crew.ps1",
+        "-Port",
+        "8020"
+      ],
+      "kind": "external",
+      "open": "browser",
+      "audience": "business",
+      "about": "The team workspace: messages, mail, calendar, documents, tables and helpers that do routine work."
+    },
+    {
+      "id": "dropconvert",
+      "name": "DropConvert",
+      "port": 8790,
+      "health": "/api/health",
+      "url": "http://127.0.0.1:8790/",
+      "kind": "detect",
+      "open": "browser",
+      "audience": "business",
+      "note": "DropConvert starts with Windows once it is installed. Install it, or start it from the Start menu.",
+      "about": "Turns PDF, Word, Excel, slides, recordings and pictures into clean text that an AI can read."
+    },
+    {
+      "id": "ltx2",
+      "name": "LTX-2 Video",
+      "port": 8021,
+      "health": "/health",
+      "url": "http://127.0.0.1:8021/",
       "cwd": ".",
       "start": [
         "python",
@@ -65,7 +97,7 @@
         "ltx2_video",
         "--serve",
         "--port",
-        "8020"
+        "8021"
       ],
       "kind": "sidecar",
       "open": "panel"

@@ -32,6 +32,10 @@ from typing import Any
 
 import agent_tools
 
+# `web_search` is not here on purpose: the words a model would search for are the person's
+# private question. The chat searches only from the Web switch or the button under a reply,
+# and shows the exact words first (web_ask.py). Agents name their tools one by one.
+#
 # Read-only, no side effects the user has to undo, safe without an approval gate.
 # Deliberately excludes: fs_write, fs_patch, vault_write, run_command, app_scaffold,
 # dms_action, subagent_dispatch, every desktop_* mutation, and every browser_* tool.
@@ -42,7 +46,7 @@ CHAT_SAFE_TOOLS: tuple[str, ...] = (
     "rag_list_spaces",
     "rag_search",
     "rag_answer",
-    "web_search",
+    "sheet_query",
     "fs_read",
     "fs_search",
     "fs_glob",
