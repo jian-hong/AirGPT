@@ -89,27 +89,31 @@
       var q=i.value.trim();if(!q){i.focus();return}
       back();regenerateLast({web_search:true,web_query:q});
     };
-    i.focus();i.select();
+    i.focus();i.select();f.scrollIntoView({block:'nearest'});
   }
 
   // --- the knowledge space of this chat ------------------------------------------------------
-  var space=null,touched=false,loadedFor=-1;
+  var space=null,touched=false,sent=false,pickedIn=0;
   function paint(){
     var chip=document.getElementById('spaceChip');if(!chip)return;
     chip.hidden=!space;
     chip.textContent=space?'Answers from '+space.name+'. Tap to change.':'';
     var c=document.getElementById('pmSpaceCheck');if(c)c.hidden=!space;
   }
-  function setSpace(s){space=s;touched=true;paint()}
+  function setSpace(s){space=s;touched=true;sent=false;pickedIn=sid();paint()}
+  // The page asks for a chat's settings a moment after it opens, so this can arrive after a choice.
   window.addEventListener('air:chat-prefs',function(e){
-    var d=e.detail||{};
-    if(d.session===loadedFor&&touched)return;       // the choice made here has not been sent yet
-    if(!d.session&&loadedFor===0)return;
-    if(d.session&&loadedFor===0&&touched){loadedFor=d.session;touched=false;return} // a new chat took the choice with its first message
-    loadedFor=d.session;touched=false;space=d.space||null;paint();
+    var d=e.detail||{},id=Number(d.session)||0;
+    if(touched&&id===pickedIn)return;                                 // chosen here, goes with the next message
+    if(touched&&pickedIn===0&&sent){touched=false;return}             // the new chat took it with its first message
+    touched=false;space=d.space||null;paint();
   });
   /* Sent with every message; the server keeps it with the chat. */
-  function sendFields(){return touched||(space&&!sid())?{space_id:space?space.id:0}:{}}
+  function sendFields(){
+    if(!touched)return {};
+    sent=true;
+    return {space_id:space?space.id:0};
+  }
 
   var root=null,lastFocus=null;
   function close(){

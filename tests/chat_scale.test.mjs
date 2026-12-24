@@ -167,7 +167,7 @@ test("the 'still answering' note shows only for a question with no reply and no 
 
 test("a message already on screen whose analysis finished is redrawn in place", () => {
   const box = fakeChat([1, 2]);
-  const els = { "msg-1": { dataset: { sig: ":0::" }, outerHTML: "old1" }, "msg-2": { dataset: { sig: "done:5::" }, outerHTML: "old2" } };
+  const els = { "msg-1": { dataset: { sig: ":0:::" }, outerHTML: "old1" }, "msg-2": { dataset: { sig: "done:5:::" }, outerHTML: "old2" } };
   const { ctx } = appendCtx(box, { document: { getElementById: (id) => els[id] || null } });
   vm.runInContext(grab("msgSig"), ctx);
   const m1 = { id: 1, source: "chat", kind: "image", ai_status: "done", ai_analysis: "FINAL TEXT" };

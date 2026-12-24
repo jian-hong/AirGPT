@@ -54,7 +54,7 @@ for (const w of [320, 390]) {
         return { vh: innerHeight, share: sh.toJSON(), items: items.map((i) => i.toJSON()), stack: document.elementsFromPoint(sh.left + sh.width / 2, sh.top + sh.height / 2).map((e) => e.id || e.className || e.tagName).join(">"), hit: hit && hit.closest("#chatShareBtn") ? "share" : hit && (hit.className || hit.tagName) };
       });
       await ctx.close();
-      assert.equal(r.items.length, 2, theme);
+      assert.equal(r.items.length, 3, theme); // Markdown, Word, JSON
       assert.equal(r.hit, "share", `${theme} ${w}: Share centre is covered by ${r.hit} ${JSON.stringify(r)}`);
       for (const i of r.items) {
         assert.ok(i.bottom <= r.share.top + 0.5 || i.top >= r.share.bottom - 0.5, `${theme} ${w}: format overlaps Share`);

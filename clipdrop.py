@@ -4785,6 +4785,8 @@ class Handler(BaseHTTPRequestHandler):
                 turn_sid, regen_id or replace_id, data.get("attachment_ids"), any_turn=bool(replace_id)
             )
             if turn_err:
+                with _chat_streams_lock:  # let go before answering, or an instant retry is told to wait
+                    _chat_streams.pop(claimed_id, None)
                 return self._json(409, {"error": turn_err})
             turn_files = _turn_file_ids(turn_sid, int(turn_user["id"]))  # the question's own files go again
             if regen_id:

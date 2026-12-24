@@ -169,6 +169,22 @@ test("editing an earlier question keeps both versions, and the arrows switch", a
   await page.close();
 });
 
+test("on a phone nothing floats over the chat and the version arrows stay on one line", async () => {
+  const page = await open();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => newChat());
+  await ask(page, "first question about rice");
+  await page.locator(".msg.me .msg-edit").first().click();
+  await page.fill("#input", "first question about flour"); await page.click("#sendBtn");
+  await page.waitForFunction(() => !aiPending && document.querySelector(".ver"), null, { timeout: 40000 });
+  assert.equal(await page.isVisible("#sideCollapseBtn"), false, "the menu button at the top does this job");
+  assert.equal(await page.isVisible("#bugReportBtn"), false, "reporting is in Settings");
+  assert.equal(await page.isVisible("#menuBtn"), true);
+  const h = await page.locator(".ver").first().evaluate((e) => e.getBoundingClientRect().height);
+  assert.ok(h <= 30, "arrows are " + h + "px tall");
+  await page.close();
+});
+
 test("the chat answers from the knowledge space that was picked, with sources that open", async () => {
   const post = (u, b) => fetch(BASE + u, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) }).then((r) => r.json());
   for (const [name, text] of [["Leave rules", "Annual leave is 14 days in the first year of work."], ["Stock", "Annual stock count is in June."]]) {
@@ -180,6 +196,8 @@ test("the chat answers from the knowledge space that was picked, with sources th
   await page.evaluate(() => newChat());
   await page.evaluate(() => ChatSources.pick());
   await page.click('.src-list button:has-text("Leave rules")');
+  // The page reads a chat's settings a moment after it opens; that late answer must not undo the choice.
+  await page.evaluate(() => dispatchEvent(new CustomEvent("air:chat-prefs", { detail: { session: 0, space: null } })));
   assert.match(await page.innerText("#spaceChip"), /Leave rules/);
   asked.length = 0;
   await ask(page, "How many days of annual leave?");

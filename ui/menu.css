@@ -6,5 +6,7 @@ body.menu-business :is(
   #bgTasksTopBtn,#openideIdeBtn,[data-pm="connectors"],
   .sc-nav-item:is([data-panel="agents"],[data-panel="subagents"],[data-panel="git"],[data-panel="invoke"],[data-panel="tools"],[data-panel="hooks"],[data-panel="index"],[data-panel="beta"])
 ){display:none!important}
+/* The round report button lay on the message box. Reporting stays in Settings. */
+body.menu-business #bugReportBtn:not(.recording){display:none!important}
 .apps-biz{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;margin-top:16px}
 .apps-biz .apps-hub-card p{margin:6px 0 12px;color:var(--muted);font-size:13px;line-height:1.5}
