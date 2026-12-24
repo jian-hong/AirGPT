@@ -1,6 +1,6 @@
 /**
  * Rendering holds against crafted answers, with the real DOMPurify, marked, KaTeX and Mermaid
- * (from the CDN the page uses) and the page's own functions taken from index.html:
+ * (the copies in ui/vendor) and the page's own functions taken from index.html:
  *   - a Mermaid label cannot take a page id or class (the real composer and buttons stay the real ones)
  *   - <label for="sendBtn"> cannot press a page button, <form>/popover cannot reach one either
  *   - a formula or table cannot make the chat huge or freeze it
@@ -10,6 +10,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
@@ -25,7 +26,8 @@ function grab(name) {
   }
   throw new Error("unbalanced " + name);
 }
-const CDN = (u) => "https://cdn.jsdelivr.net/npm/" + u;
+// The pinned copies the page itself loads (ui/vendor), so no network is needed.
+const VENDOR = (u) => fileURLToPath(new URL("../ui/vendor/" + u, import.meta.url));
 const PAGE_IDS = ["settingsModal", "input", "chat", "sendBtn", "composer", "settingsBtn"];
 let browser, page;
 before(async () => {
@@ -35,9 +37,9 @@ before(async () => {
     <div id="settingsModal" class="modal-backdrop">S</div><button id="settingsBtn">settings</button>
     <textarea id="input"></textarea><div id="composer"></div><button id="sendBtn" onclick="window.sent=(window.sent||0)+1">send</button>
     <div id="chat" class="ai-block"></div></body>`);
-  await page.addStyleTag({ url: CDN("katex@0.16.11/dist/katex.min.css") });
-  for (const u of ["dompurify@3.1.6/dist/purify.min.js", "marked@12.0.2/marked.min.js", "katex@0.16.11/dist/katex.min.js", "mermaid@11.6.0/dist/mermaid.min.js"]) {
-    await page.addScriptTag({ url: CDN(u) });
+  await page.addStyleTag({ path: VENDOR("katex/katex.min.css") });
+  for (const u of ["dompurify/purify.min.js", "marked/marked.min.js", "katex/katex.min.js", "mermaid/mermaid.min.js"]) {
+    await page.addScriptTag({ path: VENDOR(u) });
   }
   await page.evaluate(() => { window.esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); });
   const names = ["sanitizeHtml", "mdFallback", "renderMd", "ragSafeMoney", "ragLinkCiteChips", "ragMdHtml", "initMermaid", "sanitizeMermaidSrc", "cleanMermaidSvg", "renderMermaidIn"];

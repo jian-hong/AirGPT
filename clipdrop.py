@@ -384,6 +384,34 @@ def _is_online() -> bool:
     return bool(_online_cache["ok"])
 
 
+def _local_model_configured() -> bool:
+    """True when a model server on this PC or this network is set up in Settings."""
+    if not ai_engine:
+        return False
+    import ipaddress
+
+    try:
+        env = ai_engine.load_env()
+    except Exception:
+        return False
+    for kind in ("ollama", "vllm", "sglang", "colibri"):
+        end = ai_engine._local_openai_endpoint(env, kind=kind)
+        host = (urlparse(end[0]).hostname or "") if end else ""
+        if host == "localhost" or host.endswith(".local"):
+            return True
+        try:
+            if ipaddress.ip_address(host).is_private:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def _model_reachable() -> bool:
+    """The chat can be answered: by a model here with no internet at all, or by one online."""
+    return _is_online() or _local_model_configured()
+
+
 def _check_ai_rate() -> str | None:
     """Free tier: 1 AI request per minute. Licensed or BYOK users skip."""
     if app_license and app_license.get_status().get("licensed"):
@@ -415,8 +443,8 @@ def run_analysis(msg_id: int, question: str | None = None, mode: str = "general"
             db.update_ai(msg_id, status="error", analysis=err)
             bump_sync()
         return
-    if not _is_online():
-        err = "AI mode requires internet. Offline storage still works — export anytime."
+    if not _model_reachable():
+        err = "No AI model can be reached: there is no internet and no model on this PC. Your notes and files still work."
         if question:
             db.add_message(device_ip="127.0.0.1", device_name="AirGPT", text=err, kind="text", source="ai", session_id=session_id)
             bump_sync()
@@ -555,8 +583,8 @@ def run_text_chat(question: str, mode: str = "general", session_id: int = 0, res
         )
         bump_sync()
         return
-    if not _is_online():
-        db.add_message(device_ip="127.0.0.1", device_name="AirGPT", text="AI chat needs internet or local API keys. Manual local chat still works.", kind="text", source="ai", session_id=session_id)
+    if not _model_reachable():
+        db.add_message(device_ip="127.0.0.1", device_name="AirGPT", text="No AI model can be reached: there is no internet and no model on this PC. Manual notes still work.", kind="text", source="ai", session_id=session_id)
         bump_sync()
         return
     if not _ai_allowed():
@@ -1042,8 +1070,8 @@ def _chat_stream_events(
                  else "Cortex could not finish this one, so your model is answering directly."),
         "session_id": session_id,
     }
-    if not _is_online():
-        yield {"type": "error", "text": "AI chat needs internet or local API keys. Manual local chat still works."}
+    if not _model_reachable():
+        yield {"type": "error", "text": "No AI model can be reached: there is no internet and no model on this PC. Manual notes still work."}
         return
     if not _ai_allowed():
         yield {"type": "error", "text": "Trial expired — unlock AirGPT or add your own API keys in Settings."}
@@ -5591,7 +5619,7 @@ class Handler(BaseHTTPRequestHandler):
                     app_settings.get_public_settings().get("has_any_key")
                     if app_settings
                     else False
-                ),
+                ) or _local_model_configured(),
                 "network_epoch": _network_epoch,
                 "input_notes": input_notes.status() if input_notes else {"recording": False},
                 "sku": lic.get("sku", "personal"),

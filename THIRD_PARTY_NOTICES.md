@@ -242,3 +242,95 @@ distributed under the License is distributed on an "AS IS" BASIS,
 WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
+
+## Browser libraries and fonts served from `ui/vendor/`
+
+Unmodified files from the official npm packages below. The full licence text of each
+sits next to its files. `ui/vendor/VENDOR.json` lists the sha256 of every file;
+`python scripts/vendor_ui.py --check` and `tests/test_ui_vendor.py` compare them.
+`ui/vendor/fonts/fonts.css` is written here and is not third-party.
+
+### marked 12.0.2 (MIT)
+
+- Upstream: markedjs/marked
+- Copyright (c) 2011-2024 Christopher Jeffrey and MarkedJS contributors
+- Licence text: `ui/vendor/marked/LICENSE.md`
+- `marked/marked.min.js`
+  sha256 `15fabce5b65898b32b03f5ed25e9f891a729ad4c0d6d877110a7744aa847a894`
+
+### dompurify 3.4.18 (Apache-2.0 (dual licensed, MPL-2.0 or Apache-2.0))
+
+- Upstream: cure53/DOMPurify
+- Copyright Cure53 and other contributors
+- Licence text: `ui/vendor/dompurify/LICENSE`
+- `dompurify/purify.min.js`
+  sha256 `8053ee2a6a09f9d50f7fcd6fb7f07072f52c7f3fa9aa12147cab4feaf65ee970`
+
+### katex 0.16.47 (MIT)
+
+- Upstream: KaTeX/KaTeX
+- Copyright (c) 2013-2020 Khan Academy and other contributors
+- Licence text: `ui/vendor/katex/LICENSE`
+- `katex/katex.min.css`
+  sha256 `0289a02cf451a44dd73add683a09644252363871ac11713a647b732cee8b1ee3`
+- `katex/katex.min.js`
+  sha256 `a29d2961d3146de5949d78ac7c1a9d93ae54955bad22a6db4fbe836e88e8bf48`
+- `katex/fonts/*.woff2` (20 files): hashes in `VENDOR.json`
+
+### mermaid 11.17.2 (MIT)
+
+- Upstream: mermaid-js/mermaid
+- Copyright (c) 2014-2022 Knut Sveidqvist
+- Licence text: `ui/vendor/mermaid/LICENSE`
+- `mermaid/mermaid.min.js`
+  sha256 `581ed7d74bd9048d0e3a91363927d72ef22942d7722546b27f7cc29e35390eb8`
+
+### html2canvas 1.4.1 (MIT)
+
+- Upstream: niklasvh/html2canvas
+- Copyright (c) 2012 Niklas von Hertzen
+- Licence text: `ui/vendor/html2canvas/LICENSE`
+- `html2canvas/html2canvas.min.js`
+  sha256 `e87e550794322e574a1fda0c1549a3c70dae5a93d9113417a429016838eab8cb`
+
+### monaco-editor 0.52.2 (MIT)
+
+- Upstream: microsoft/monaco-editor
+- Copyright (c) 2016 - present Microsoft Corporation
+- Licence text: `ui/vendor/monaco/LICENSE`
+- Subset: loader, editor core, stylesheet, worker and icon font. No language packs.
+- Its own bundled notices: `ui/vendor/monaco/ThirdPartyNotices.txt`
+- `monaco/vs/base/browser/ui/codicons/codicon/codicon.ttf`
+  sha256 `0f1d5219934e96e83b8db162d60b4d8c09b5de1e7d38031cbafe4a3c0f2889c9`
+- `monaco/vs/base/worker/workerMain.js`
+  sha256 `dbe4aa4f2874f5768e8d98e94281667c0bc493e02dd9760adca930699ff3279b`
+- `monaco/vs/editor/editor.main.css`
+  sha256 `857bc0beafefbcc83ab5cf3510e929391c0314add43ee1a4cb8ecaf4726abbac`
+- `monaco/vs/editor/editor.main.js`
+  sha256 `90b588bc0b624e24052a576e1bcab2eaffec7bc666895188862eebd9c9745782`
+- `monaco/vs/loader.js`
+  sha256 `28f3584fd04b182dfce15a9a1ce35b25bea22b31464aee500372bed18b7fee1a`
+
+### @fontsource-variable/dm-sans 5.3.1 (OFL-1.1)
+
+- Upstream: googlefonts/dm-fonts
+- Copyright 2014 The DM Sans Project Authors
+- Licence text: `ui/vendor/fonts/OFL-dm-sans.txt`
+- `fonts/dm-sans-latin-ext-opsz-normal.woff2`
+  sha256 `5d18d31d23ada61ebee1d589b11d5da30db9e158f589d5e35221ba2b1a45de54`
+- `fonts/dm-sans-latin-opsz-italic.woff2`
+  sha256 `d5c53a50536536971ea27318a590dbf723a190dd2f608e7a92929a021cc0ebaa`
+- `fonts/dm-sans-latin-opsz-normal.woff2`
+  sha256 `ca72d2bcea8f4daa783dbdfa2d9b46068c3ce38168e05918fb867aa453b4f890`
+
+### @fontsource/ibm-plex-mono 5.3.2 (OFL-1.1)
+
+- Upstream: IBM/plex
+- Copyright 2017 IBM Corp.
+- Licence text: `ui/vendor/fonts/OFL-ibm-plex-mono.txt`
+- `fonts/ibm-plex-mono-latin-400-normal.woff2`
+  sha256 `7ced53420784c93cecccb7c27237594f0e41e5a7990581565f0aef8eda9e9d2f`
+- `fonts/ibm-plex-mono-latin-500-normal.woff2`
+  sha256 `6e618344335cc436ffd25deba4f4cb5a60ca6c3a4832e67f236ca43922f74eea`
+- `fonts/ibm-plex-mono-latin-ext-400-normal.woff2`
+  sha256 `7ba7a2b0f611cda114878d9412ed356481ee5232c7b188ac2fad4d01dd6c4263`

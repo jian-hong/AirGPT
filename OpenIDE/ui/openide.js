@@ -1374,8 +1374,10 @@ async function openIDEFile(path){
       openideMonaco=null;
     }
     el.innerHTML='';
+    // The editor is about 4 MB, so it is fetched from this PC when the first file is opened.
+    if(!window.require&&typeof airLoadScript==='function')await airLoadScript('/ui/vendor/monaco/vs/loader.js');
     if(window.require){
-      require.config({paths:{vs:'https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs'}});
+      require.config({paths:{vs:'/ui/vendor/monaco/vs'}});
       require(['vs/editor/editor.main'],function(){
         const host=$('openideEditor');if(!host)return;
         openideMonaco=monaco.editor.create(host,{value:d.content||d.error||'',language:'plaintext',theme:'vs-dark',automaticLayout:true});

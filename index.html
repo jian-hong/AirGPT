@@ -22,18 +22,16 @@
 <link rel="stylesheet" href="/ui/snippets.css"/>
 <link rel="stylesheet" href="/ui/palette.css"/>
 <link rel="stylesheet" href="/ui/blocked-reason.css"/>
-<link rel="preconnect" href="https://fonts.googleapis.com"/>
-<!-- Fonts and maths styling load without blocking: a print-media sheet is not render-blocking and does not hold back the app script; it switches to all when it arrives. A slow or blocked CDN just means system fonts for a while. -->
-<link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" media="print" onload="this.media='all'"/>
-<noscript><link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet"/></noscript>
+<!-- Fonts and browser libraries are served from this PC (ui/vendor), never from the internet:
+     the page must look and work the same offline or behind a firewall that drops traffic. -->
+<link rel="stylesheet" href="/ui/vendor/fonts/fonts.css"/>
 <link rel="stylesheet" href="/ui/tokens.css"/>
 <link rel="stylesheet" href="/ui/base.css"/>
 <link rel="stylesheet" href="/ui/legal.css"/>
 <link rel="stylesheet" href="/ui/phone.css"/>
 <link rel="stylesheet" href="/ui/touch.css"/>
 <link rel="stylesheet" href="/ui/icons.css"/>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" media="print" onload="this.media='all'"/>
-<noscript><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css"/></noscript>
+<link rel="stylesheet" href="/ui/vendor/katex/katex.min.css"/>
 </head>
 <body>
 <div class="backdrop" id="backdrop" onclick="closeSide()"></div>
@@ -850,13 +848,12 @@
 </div><!-- /legalGate -->
 <div class="toast" id="toast"></div>
 
-<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
-<!-- Must run after the three libraries above: its AMD define() makes them skip creating page globals. -->
-<script defer src="https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs/loader.js"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/mermaid@11.6.0/dist/mermaid.min.js"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+<!-- Pinned local copies (ui/vendor/VENDOR.json). Mermaid loads with the first diagram and the
+     code editor with the first opened file, because both are several megabytes. -->
+<script defer src="/ui/vendor/katex/katex.min.js"></script>
+<script defer src="/ui/vendor/marked/marked.min.js"></script>
+<script defer src="/ui/vendor/dompurify/purify.min.js"></script>
+<script defer src="/ui/vendor/html2canvas/html2canvas.min.js"></script>
 <!-- Design foundations: springs/gestures + materials, type and a11y tokens.
      Local, not CDN — the app must stay usable with no internet. -->
 <script src="/ui/motion.js"></script>
@@ -11098,16 +11095,33 @@ function renderMd(md){
   const mathBlocks=[];
   const mathNonce=Math.random().toString(36).slice(2,10);
   const mathTok=h=>`KXMATH${mathNonce}T${mathBlocks.push(h)-1}ENDTOKEN`;
-  s=s.replace(/\$\$([\s\S]+?)\$\$/g,(m,tex)=>{
+  // A dollar sign is money far more often than maths in a business answer. A pair counts as
+  // maths only when both signs hug the formula, neither touches a letter or number on its
+  // outer side (S$40, US$6,200), and the inside is not an amount followed by plain words.
+  // Whatever fails this keeps its dollar signs. Code is never searched for maths.
+  const isMath=(tex,before,after)=>{
+    if(/[\w\\$]$/.test(before)||/^\d/.test(after))return false;
+    if(/^[\s),;:%\]]/.test(tex)||/(?:\s|\*\*|[\\])$/.test(tex)||/(?:^|[^\^_])[:,;(\[\/|=+\-\u2013\u2014<>&]$/.test(tex))return false;
+    return !(/^[\d.,]+/.test(tex)&&/[\s)\]*(\/][A-Za-z]{2,}/.test(tex)&&!/[\\^_={}]/.test(tex));
+  };
+  const drawMath=t=>t.replace(/\$\$([\s\S]+?)\$\$/g,(m,tex)=>{
     if(!texOk(tex))return mathTok(`<pre>${esc(tex)}</pre>`);
     try{return mathTok(katex.renderToString(tex,{displayMode:true,throwOnError:false,..._KATEX_SAFE}));
     }catch(e){return mathTok(`<pre>${esc(tex)}</pre>`)}
-  });
-  s=s.replace(/\$([^$\n]+?)\$/g,(m,tex)=>{
-    if(!texOk(tex))return esc(tex);
-    try{return mathTok(katex.renderToString(tex,{displayMode:false,throwOnError:false,..._KATEX_SAFE}));
-    }catch(e){return esc(tex)}
-  });
+  }).split('\n').map(line=>{
+    let out='',i=0;
+    for(;;){
+      const a=line.indexOf('$',i);if(a<0)return out+line.slice(i);
+      const z=line.indexOf('$',a+1);if(z<0)return out+line.slice(i);
+      const tex=line.slice(a+1,z);
+      if(!isMath(tex,line.slice(Math.max(0,a-1),a),line.slice(z+1,z+2))){out+=line.slice(i,z);i=z;continue;}
+      out+=line.slice(i,a);i=z+1;
+      if(!texOk(tex)){out+=esc(tex);continue;}
+      try{out+=mathTok(katex.renderToString(tex,{displayMode:false,throwOnError:false,..._KATEX_SAFE}));
+      }catch(e){out+=mathTok(esc('$'+tex+'$'))}
+    }
+  }).join('\n');
+  s=s.split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/).map((part,i)=>i%2?part:drawMath(part)).join('');
   let html=window.marked?marked.parse(s,{breaks:true}):mdFallback(s);
   html=sanitizeHtml(html);
   if(mathBlocks.length){
@@ -11221,10 +11235,24 @@ function cleanMermaidSvg(svg){
   });
   return box.innerHTML;
 }
+// Load one of our own scripts once. Resolves false when it cannot be loaded.
+const _airScripts={};
+function airLoadScript(src){
+  return _airScripts[src]||(_airScripts[src]=new Promise(ok=>{
+    const el=document.createElement('script');el.src=src;
+    el.onload=()=>ok(true);
+    el.onerror=()=>{delete _airScripts[src];el.remove();ok(false);};
+    document.head.appendChild(el);
+  }));
+}
 async function renderMermaidIn(root){
-  if(!window.mermaid)return;
-  initMermaid();
   const scope=root||document;
+  if(!window.mermaid){
+    if(!scope.querySelector('.mermaid:not([data-mm-done])')||typeof airLoadScript!=='function')return;
+    await airLoadScript('/ui/vendor/mermaid/mermaid.min.js');
+    if(!window.mermaid)return;
+  }
+  initMermaid();
   const nodes=[...scope.querySelectorAll('.mermaid:not([data-mm-done])')];
   for(const el of nodes){
     const raw=el.getAttribute('data-mm-src')||el.textContent||'';
