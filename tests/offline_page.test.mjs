@@ -82,7 +82,7 @@ test("opening the page asks no other host for anything, and the fonts are the pa
 test("a new install shows the business menu, and one switch shows the rest", async () => {
   const page = await open();
   const shown = () => page.evaluate(() => [...document.querySelectorAll("#sideNav .nav-item, #sideNav .nav-label, #sideNav .workspace-switch button")].filter((e) => e.getClientRects().length).map((e) => e.textContent.replace(/[▼▶]|Beta/g, "").trim()));
-  assert.deepEqual(await shown(), ["New chat", "Chats", "Projects", "Files", "Apps", "Settings"]);
+  assert.deepEqual(await shown(), ["New chat", "Chats", "Projects", "Helpers", "Files", "Apps", "Settings"]);
   await page.click("#navBizApps"); await page.waitForTimeout(700);
   assert.deepEqual(await page.$$eval(".apps-biz h4", (e) => e.map((x) => x.textContent)), ["Netie Crew", "DropConvert"]);
   await page.click("#navBizSettings"); await page.click('.sc-nav-item[data-panel="general"]');

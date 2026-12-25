@@ -2,6 +2,29 @@
 
 Append-only. Never edited, only added to. Newest first.
 
+## 2026-12-25 -- Helpers: Netie Crew inside AirGPT, schedules from a sentence, two-step file questions
+
+- New **Helpers** page, in both menus. Write one sentence ("every weekday at
+  8:30 ..."), check the name, time and days, press once. Netie Crew runs it.
+  What waits for the person (approvals, questions) is listed first; schedules
+  can be run now, switched off or deleted; reports and files open from there.
+- Any of your own chat messages can be given to a helper, now or on a
+  schedule. `/helper`, `/agents`, the command box and the home tile lead to
+  the same place, and so does "Accept and schedule" on the Seek page.
+- AirGPT keeps no helper, schedule or approval itself. `crew_link.py` is a
+  list of named operations, not a proxy: host only, this PC or a private
+  address only (`AIRGPT_CREW_URL`), no redirects. Older agents and routines
+  stay reachable from the Helpers page; retiring that code is P37.
+- Times in Chinese and Malay are read here, because Crew misses Chinese and
+  reads "8 malam" as 08:00. A rhythm Crew cannot keep ("every 2 hours",
+  "every month") is said, not silently turned into "every day".
+- Files: a question that has to look up one row to find the next ("who manages
+  the rep on order 4432?") now follows that key. Real-doc bench 120/200 to
+  200/200 on the old styles; the new three-step style is 0/40 at High and
+  40/40 at Max.
+- Combines #125 and #126. The Crew card pointed at `/health`, which Crew does
+  not have, so it always looked down; it is `/crew/health` now.
+
 ## 2026-12-25 -- Refresh: current models, Netie link, LTX-2 port, share link
 
 - Model ids now live in `model_table.py` (with the vendor page for each) and

@@ -638,8 +638,8 @@ class LocalHostUnchangedTest(GuestBoundaryBase):
         self.assertTrue(clipdrop._is_host_only_path("/api/netie/account"))
         self.assertTrue(clipdrop._is_host_only_path("/api/input-notes/start"))
         # 20 at S1-02. Later integration prefixes (bundle, space, import, push, and the
-        # rest) stay on the list, so the closed set is 27 and still includes these three.
-        self.assertEqual(len(clipdrop._HOST_ONLY_PREFIXES), 27)
+        # rest) stay on the list, so the closed set is 28 (+ /api/crew) and still includes these three.
+        self.assertEqual(len(clipdrop._HOST_ONLY_PREFIXES), 28)
         self.assertIn("/api/push/", clipdrop._HOST_ONLY_PREFIXES)
         self.assertIn("/api/bundle", clipdrop._HOST_ONLY_PREFIXES)
         # Reads the plan chip and the probe depend on stay off the list.

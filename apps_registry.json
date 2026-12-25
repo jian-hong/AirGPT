@@ -70,7 +70,11 @@
       "kind": "external",
       "open": "browser",
       "audience": "business",
-      "about": "The team workspace: messages, mail, calendar, documents, tables and helpers that do routine work."
+      "about": "The team workspace: messages, mail, calendar, documents, tables and helpers that do routine work.",
+      "env": {
+        "CREW_AUDIENCE": "customer",
+        "CREW_ROUTINES": "1"
+      }
     },
     {
       "id": "dropconvert",

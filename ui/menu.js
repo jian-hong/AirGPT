@@ -38,7 +38,7 @@
     {id:'attach',kicker:'Files',title:'Ask about a file',body:'Drop in a price list, contract or sales sheet. Totals cover every row.',ico:'i-file-text'},
     {id:'rag',kicker:'Knowledge',title:'Ask all my files',body:'Keep your documents in one place and get answers with sources.',ico:'i-book'},
     {id:'projects',kicker:'Projects',title:'Open projects',body:'Keep the chats for one customer or job together.',ico:'i-folder'},
-    {id:'apps',kicker:'Apps',title:'Your other apps',body:'Open the team workspace and the file converter from here.',ico:'i-group'}
+    {id:'helpers',kicker:'Helpers',title:'Give work to a helper',body:'Say it once. It is done now, or every day at the time you pick.',ico:'i-group'}
   ];
   var QUESTIONS=[
     'Which products sold best last month?',

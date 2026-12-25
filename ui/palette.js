@@ -108,6 +108,10 @@
       function call(name){var a=Array.prototype.slice.call(arguments,1);return function(){var g=fn(name);if(!g)throw new Error('This is not available right now.');return g.apply(null,a)}}
       if(fn('newChat'))add('New chat','start fresh conversation compose',call('newChat'));
       if(fn('openSearchModal'))add('Search chats','find history messages',call('openSearchModal'));
+      if(window.AirHelpers){
+        add('Open Helpers','netie crew agents schedules routines automations tasks',function(){return window.AirHelpers.open()});
+        add('Schedule something','automation routine every day helper timer',function(){return window.AirHelpers.hand('','',true)});
+      }
       if(fn('openSettings'))add('Open settings','preferences options connect devices keys',call('openSettings'));
       if(fn('applyTheme')){
         THEMES.forEach(function(t){

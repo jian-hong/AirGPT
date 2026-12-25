@@ -1396,6 +1396,7 @@ _HOST_ONLY_PREFIXES: tuple[str, ...] = (
     "/api/workspace",   # bind/open workspace root (covers /api/workspace[/open])
     "/api/git/",        # repo status/diff/checkout/branches
     "/api/agents/",     # agent listing + run (code-execution surface)
+    "/api/crew",        # helpers, approvals and schedules on Netie Crew (crew_link.py)
     "/api/cortex/",     # agent-brain queue/settings/runs/recipes/isolation
     "/api/workflows",   # background phased subagent fan-out (runs tools)
     "/api/invoke/",     # create/update rules & skills (workspace write)
@@ -5541,12 +5542,19 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers = real_end  # type: ignore[method-assign]
             self.wfile = real_wfile
 
+    def _crew(self, path: str):
+        import crew_link
+        code, out = crew_link.handle(self.command, path, b"" if self.command == "GET" else self._body())
+        return self._json(code, out)
+
     def do_GET(self):
         ip = self._client_ip()
         ua = self.headers.get("User-Agent", "")
         path = urlparse(self.path).path
         if not self._gate(path):
             return
+        if path == "/api/crew" or path.startswith("/api/crew/"):
+            return self._crew(path)
         if path == "/api/establish":
             return self._handle_establish()
         if path == "/api/push/pending":
@@ -7361,6 +7369,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if not self._gate(path):
             return
+        if path == "/api/crew" or path.startswith("/api/crew/"):
+            return self._crew(path)
         if path == "/api/establish":
             return self._handle_establish()
 
@@ -10006,6 +10016,8 @@ class Handler(BaseHTTPRequestHandler):
         # Same gate as GET/POST/DELETE: S1, auth, host-only (including writes), handshake.
         if not self._gate(path):
             return
+        if path == "/api/crew" or path.startswith("/api/crew/"):
+            return self._crew(path)
         raw = self._body() or b"{}"
         try:
             body = json.loads(raw.decode("utf-8") or "{}")
@@ -10084,6 +10096,8 @@ class Handler(BaseHTTPRequestHandler):
         ip = self._client_ip()
         if not self._gate(path):
             return
+        if path == "/api/crew" or path.startswith("/api/crew/"):
+            return self._crew(path)
         if path == "/api/messages":
             # Bulk clear wipes every message for everyone — host action only.
             if not _is_local_host(ip):

@@ -23,7 +23,7 @@
 5. **Chat, December 2026.** Page and libraries load from `ui/vendor/`.
    Sheet sums run over every row. Web only when asked. Styles: `ui/*.css`.
 6. **RAG benches (#93).** Paraphrase success@5 64/64. File types 480/480.
-   Real-doc 120/200 at 1 and 5, nDCG@10 0.6. primary50 hybrid 320/320,
+   Real-doc 200/240 at High, 240/240 at Max. primary50 hybrid 320/320,
    sira 44/320. Oracle stamp is `bd68822` (`3d48b3d` was never pushed).
 7. **CU-01 (#94).** `AIRGPT_DESKTOP_SCALE` default off. Screenshot
    (640, 360) of 2560x1440 at 1280x720 maps to (1280, 720). Bench:
@@ -34,8 +34,8 @@
    `AIRGPT_RAG_CRAWL`, both default off.
 10. **Also here.** S1-02, SHELL-04/05, D12, D13, phone push, rerank,
     cite-ground (all off). `/data/` Range 206/416. Open in Space host-only.
-11. **Dec 2026.** Model ids in `model_table.py`, `#send=` link, business menu
-    for new installs. Crew :8020, LTX-2 :8041. Real keys and phone not tried.
+11. **Dec 2026.** Helpers page = Netie Crew :8020 (`crew_link.py`), tried with a
+    stand-in model only. LTX-2 :8041. Real keys and phone not tried.
 
 ## Next
 
