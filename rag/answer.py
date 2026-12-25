@@ -109,6 +109,8 @@ def build_context_block(hits: list[dict], *, max_chars: int = 6000, neighbors: b
         if neighbors:
             text = _widen_with_neighbors(h, text)
         header = f"[{i}] {path}" + (f" · {heading}" if heading else "")
+        if h.get("key_row"):  # one row was looked up in a long table: say which
+            text = f"Row looked up for this question:\n{h['key_row']}\n\n{text}"
         chunk = f"{header}\n{text}\n"
         if used + len(chunk) > max_chars:
             break

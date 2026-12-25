@@ -756,6 +756,100 @@ def _bridge_candidates(row, anchor: str, asked: set[str], limit: int = 2) -> lis
     return list(seen.items())[:limit]
 
 
+# --- key hop: a sentence that points at a table row ---------------------------------------
+#
+# "City Tromso maps to desk 1." and a sheet with the columns desk, kind, code. The number is
+# too common to search for by itself, but together with its label it is a key: the row whose
+# column "desk" holds exactly 1. Only a column with that name and a cell with that exact
+# value count, so running text that merely says "desk 1" is never taken for the row.
+KEY_ROWS_MAX = 400  # table passages read per key
+_KEY_RE = re.compile(
+    r"(?<![\w-])([^\W\d_]{2,})\s*(?:(?:no|nr|num|number|id|code)\b\.?)?\s*(?:is\b|=|:|#)?\s*#?(\d{1,12})(?![\w-]|[.,]\d)", re.I)
+_KEY_NOT_LABELS = frozenset(
+    "in on at of to by for from until since before after about over under than and or the page section "
+    "chapter january february march april may june july august september october november december".split())
+_NO_DOT = re.compile(r"\b(no|nr|num)\.\s*(?=#?\d)", re.I)
+_KEY_COLUMN_TAIL = re.compile(r"[\s_.-]*(?:no|nr|num|number|id|code|#)\.?$", re.I)
+
+
+def _key_name(label: str) -> str:
+    """One spelling for "Desk", "desks", "Desk No." and "desk_id"."""
+    s = fold_text(str(label or "")).strip().lower()
+    s = _KEY_COLUMN_TAIL.sub("", s) or s
+    s = re.sub(r"[\s_-]+", " ", s).strip()
+    return s[:-1] if len(s) > 3 and s.endswith("s") and not s.endswith("ss") else s
+
+
+def _keys_near(text: str, anchor: str) -> list[tuple[str, str, set[str]]]:
+    """(label, number, words of the sentence) for each labelled number beside `anchor`."""
+    rx = _whole_word_re(anchor)
+    out: list[tuple[str, str, set[str]]] = []
+    text = _NO_DOT.sub(r"\1 ", str(text or ""))  # "order no. 4432" is one sentence
+    for seg in _SENT_SPLIT.split(text) if rx else []:
+        if len(seg) > 320 or " | " in seg or not rx.search(seg):
+            continue
+        for m in _KEY_RE.finditer(seg):
+            if m.group(1).lower() not in _KEY_NOT_LABELS:
+                out.append((_key_name(m.group(1)), m.group(2).lstrip("0") or "0", _chunk_words(seg)))
+    return out
+
+
+def _table_row(text: str, label: str, number: str) -> tuple[str, str] | None:
+    """(header, row) of the passage's table where the column `label` holds exactly `number`."""
+    col, header = -1, ""
+    for line in str(text or "").splitlines():
+        cells = [c.strip() for c in line.split(" | ")]
+        if len(cells) < 2:
+            col = -1
+            continue
+        names = [_key_name(c) for c in cells]
+        if label in names:
+            col, header = names.index(label), line
+        elif 0 <= col < len(cells):
+            cell = re.sub(r"\.0+$", "", cells[col].lstrip("#")).lstrip("0") or "0"
+            if cell == number:
+                return header, line
+    return None
+
+
+def _key_hop(conn, space_id: int, asked: set[str], anchor: str, rows: list, started: float,
+             scope: set[int] | None) -> tuple[list[RankedHit], list[str]]:
+    import time
+
+    hits: dict[str, RankedHit] = {}
+    notes: list[str] = []
+    for r in rows:
+        for label, number, said in _keys_near(r["text"], anchor):
+            want = asked - said
+            if not want:
+                continue  # the sentence itself answers the question
+            for c in conn.execute(
+                """
+                SELECT c.id, c.text, c.path, c.heading, c.parent_id, c.source_id, c.authority,
+                       bm25(chunks_fts) AS score
+                FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.chunk_id
+                WHERE chunks_fts MATCH ? AND c.space_id=? AND c.kind='child' AND instr(c.text, ' | ') > 0
+                ORDER BY score, chunks_fts.rowid LIMIT ?
+                """,
+                (f'"{number}"', int(space_id), KEY_ROWS_MAX),
+            ):
+                if time.monotonic() - started > BRIDGE_BUDGET_S:
+                    return list(hits.values()), notes
+                if str(c["id"]) in hits or int(c["id"]) == int(r["id"]) or (scope and int(c["source_id"] or 0) not in scope):
+                    continue
+                found = _table_row(c["text"], label, number)
+                # The row must say something the question still asks for, or it is some other table.
+                if not found or not want & _chunk_words(" ".join(found)):
+                    continue
+                payload = _chunk_payload(c, "bridge")
+                payload["key_row"] = f"{found[0]}\n{found[1]}"
+                hits[str(c["id"])] = RankedHit(doc_id=str(c["id"]), score=-float(c["score"] or 0), payload=payload)
+                notes.append(f"followed {label} {number}, named next to {anchor}"
+                             + (f" in {Path_name(str(r['path'] or ''))}" if r["path"] else "")
+                             + f", to its row in {Path_name(str(c['path'] or ''))}")
+    return list(hits.values()), notes
+
+
 def bridge_hops(space_id: int, query: str, fused_texts: list[str], *, max_hops: int,
                 started: float, top_k: int = 30, scope: set[int] | None = None) -> tuple[list[RankedHit], list[str]]:
     """-> (hits found by the extra look(s), what was done, in plain words)."""
@@ -785,6 +879,22 @@ def bridge_hops(space_id: int, query: str, fused_texts: list[str], *, max_hops: 
                 rows = _term_chunks(conn, space_id, a, EXACT_MAX_DF + 1, scope)
                 if not rows or len(rows) > EXACT_MAX_DF:
                     continue
+                if hop == 0:
+                    keyed, said_so = _key_hop(conn, space_id, asked, a, rows, started, scope)
+                    if not keyed and max_hops > 1:
+                        # One step longer: the sentence names somebody or some place, and that has the key.
+                        for r in rows:
+                            for b, _said in _bridge_candidates(r, a, qwords | used):
+                                far = _term_chunks(conn, space_id, b, BRIDGE_MAX_DF + 1, scope)
+                                if far and len(far) <= BRIDGE_MAX_DF:
+                                    more, why = _key_hop(conn, space_id, asked, b, far, started, scope)
+                                    keyed += more
+                                    said_so += [f"{b} is named next to {a}; {w}" for w in why]
+                    for h in keyed:
+                        hits.setdefault(h.doc_id, h)
+                    notes.extend(said_so)
+                    if keyed:
+                        continue
                 # A name that is the subject of the question ("for the Halvorsen account")
                 # is answered by its own passage; only a name that identifies something
                 # else ("whose headquarters city is Tromso"), or one that no top passage
@@ -1025,6 +1135,11 @@ def _search(
         if bridged:
             channels["bridge"] = bridged
             fused = fuse_channels(channels, k=60, top_n=top_n, weights=weights)
+            # Fusion keeps the first channel's payload; the row that was looked up must survive it.
+            rows_found = {h.doc_id: h.payload["key_row"] for h in bridged if h.payload.get("key_row")}
+            for fh in fused:
+                if fh.doc_id in rows_found:
+                    fh.payload = {**fh.payload, "key_row": rows_found[fh.doc_id]}
 
     # Keep chunk hits primarily; attach file hits as metadata boosts
     chunk_hits: list[dict] = []
