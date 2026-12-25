@@ -2,6 +2,26 @@
 
 Append-only. Never edited, only added to. Newest first.
 
+## 2026-12-25 -- One look and one switcher with the other Netie apps
+
+- The green tile at the top left opens the other Netie apps of this install
+  (Crew, DMS, Deck Studio, Meetings ...): a mark for the one you are in, grey
+  for one that does not answer, and how much waits for you in Crew. An owner
+  fills the list on Crew's page "Netie apps". `AIRGPT_SUITE_FILE` says where it
+  is, and the Crew that AirGPT starts uses the same file. With no list the page
+  is as it was.
+- The grounds, the ink, the green, the type (Inter, from this PC) and the shapes
+  are those of Netie Crew (`ui/netie.css`). New theme "As this computer", which a
+  new browser starts with. A saved theme stays. "Liquid Glass" is called "Dark
+  glass" now. OpenIDE and OpenForge keep their own dark look.
+- Helpers shows Crew's jobs that are not finished, the ones that wait for you
+  first, each a press away in Crew.
+- "Give to a helper" opens Crew's own box with the words in it when that Crew
+  asks people to sign in or runs on another computer, and on a joined phone.
+  Nothing is sent before you press there. A schedule can only be made from here
+  with a Crew on this PC that has no sign-in, so it is not offered otherwise.
+- Fixed: "Give to a helper" under a chat message opened an empty box.
+
 ## 2026-12-25 -- Helpers: Netie Crew inside AirGPT, schedules from a sentence, two-step file questions
 
 - New **Helpers** page, in both menus. Write one sentence ("every weekday at
