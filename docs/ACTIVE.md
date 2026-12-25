@@ -135,7 +135,9 @@ What exists in this repo and where. Update when structure changes, not when stat
   `ui/netie-bar/` are copies from Netie Crew (`packages/netie_bar`), held by
   SHA-256 in `tests/test_suite_bar.py`: change them there, then copy again.
   This PC gets every app, a joined phone what the owner opened to viewers, a
-  share link and a caller over a tunnel nothing.
+  share link and a caller over a tunnel nothing. `#apps=` in the address brings
+  a list from a Crew on another computer; `POST /api/suite` (this PC only)
+  checks it and keeps it after a press.
 - `crew_link.py` + `ui/helpers.*` -- the Helpers page: named calls to Netie
   Crew, this PC only. When Crew has a sign-in or is on another computer, work
   goes by address instead (`AirSuite.jobAddress`, contract `docs/SUITE.md` in

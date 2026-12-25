@@ -8,8 +8,10 @@ Append-only. Never edited, only added to. Newest first.
   (Crew, DMS, Deck Studio, Meetings ...): a mark for the one you are in, grey
   for one that does not answer, and how much waits for you in Crew. An owner
   fills the list on Crew's page "Netie apps". `AIRGPT_SUITE_FILE` says where it
-  is, and the Crew that AirGPT starts uses the same file. With no list the page
-  is as it was.
+  is, and the Crew that AirGPT starts uses the same file. A Crew on another
+  computer sends its list over: "Give it this list" there opens AirGPT, which
+  shows the names with their addresses and keeps them when you press "Use
+  them". With no list the page is as it was.
 - The grounds, the ink, the green, the type (Inter, from this PC) and the shapes
   are those of Netie Crew (`ui/netie.css`). New theme "As this computer", which a
   new browser starts with. A saved theme stays. "Liquid Glass" is called "Dark

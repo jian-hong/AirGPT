@@ -208,3 +208,29 @@ test("the Helpers page has Crew's jobs, the ones that wait for the person first"
   S.jobs = null; const page = await open(); await helpers(page, ".hp-row");
   assert.equal(await page.locator(".hp-head").count(), 0, "a Crew from before Jobs shows the page as it was");
 });
+
+test("a list that an owner sends over from Crew elsewhere is shown, and kept after a press", async () => {
+  const own = path.join(tmp, "data", "suite.json"), env = path.join(tmp, "env.local"), was = fs.readFileSync(env, "utf8");
+  fs.writeFileSync(env, ""); // the list of this PC is in the data folder, no setting names one
+  try {
+    const apps = [...APPS().slice(0, 3).map((a) => ({ ...a })), { id: "dms", name: '<img src=x onerror="window.pwned=1">', url: "https://nas.example:8090/x" }, { id: "bank", url: "https://evil.example/" }];
+    const over = "#apps=" + encodeURIComponent(JSON.stringify({ apps }));
+    for (const size of [PHONE, WIDE]) {
+      const page = await open(size, { wait: "#sideNav", before: (p) => p.addInitScript((h) => { if (!sessionStorage.seen) { sessionStorage.seen = 1; location.hash = h; } }, over) });
+      await page.waitForSelector(".hp-dialog[open]"); assert.equal(new URL(page.url()).hash, "", "a reload does not ask again");
+      assert.deepEqual(await page.$$eval(".hp-dialog .hp-main", (n) => n.map((x) => [x.querySelector("b").textContent, x.querySelector("small").textContent])),
+        [["Crew", CREW.slice(7) + "/app"], ["AirGPT", BASE.slice(7)], ["Deck Studio", "127.0.0.1:9"], ['<img src=x onerror="window.pwned=1">', "nas.example:8090/x"]]);
+      assert.equal(await page.evaluate(() => window.pwned), undefined); assert.ok((await wider(page)) <= 0);
+      await page.keyboard.press("Enter"); await page.waitForTimeout(200); assert.ok(await page.isVisible(".hp-dialog"), "Enter alone does not take it");
+      await page.click(".hp-dialog >> text=Cancel"); await page.waitForSelector(".hp-dialog", { state: "detached" });
+      assert.equal(fs.existsSync(own), false, "looking at it keeps nothing"); assert.equal(await page.locator("#netieSwitch[data-on]").count(), 0);
+      if (size === PHONE) continue;
+      await page.evaluate((h) => { location.hash = h; }, over); await page.click(".hp-dialog >> text=Use them");
+      await page.waitForSelector("#netieSwitch[data-on]"); await page.waitForSelector(".hp-dialog", { state: "detached" });
+      assert.deepEqual(JSON.parse(fs.readFileSync(own, "utf8")).apps.map((a) => a.id), ["crew", "airgpt", "deck", "dms"]);
+      await page.evaluate((h) => { location.hash = h; }, over); await page.waitForSelector("text=AirGPT has this list already.");
+      await page.evaluate(() => { location.hash = "#apps=%7Bnothing"; }); await page.waitForSelector("text=There is no list of Netie apps in this link.");
+      assert.deepEqual(page.errors, []);
+    }
+  } finally { fs.writeFileSync(env, was); fs.rmSync(own, { force: true }); fs.rmSync(own + ".before", { force: true }); }
+});

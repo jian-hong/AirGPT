@@ -62,6 +62,45 @@ def test_no_file_breaks_the_page(monkeypatch, tmp_path, body):
     assert suite_bar.answer(True) == {"here": "airgpt", "apps": []}
 
 
+def _offer(apps, keep=False):
+    code, got = suite_bar.offered(json.dumps({"apps": apps, "keep": keep}).encode())
+    return code, got
+
+
+def test_a_list_from_crew_on_another_computer_is_shown_first_and_kept_after_a_yes(monkeypatch, tmp_path):
+    import config
+    import settings
+
+    monkeypatch.delenv("AIRGPT_SUITE_FILE", raising=False)
+    monkeypatch.setattr(settings, "ENV_FILE", tmp_path / "env.local")
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    file = tmp_path / "suite.json"
+    hurt = [None, 3, {"id": "bank", "url": "https://evil.example/"}, {"id": "deck", "url": "https://owner:pw@deck.example/"}, {"id": "crew", "url": "https://second.example/"}]
+    code, got = _offer([{**APPS[0], "health": "http://127.0.0.1:1/health"}, *hurt, *APPS[1:]])
+    assert code == 200 and got == {"ok": True, "same": False, "apps": [{"id": a["id"], "name": a["name"], "url": a["url"]} for a in APPS[:3]]}
+    assert not file.exists(), "showing it keeps nothing"
+    code, got = _offer(APPS[:3], keep=True)
+    kept = json.loads(file.read_text(encoding="utf-8"))["apps"]
+    assert code == 200 and [a["id"] for a in kept] == ["crew", "airgpt", "dms"] and all(set(a) == {"id", "name", "url", "about", "viewers"} for a in kept), "an address where Crew's server asks means nothing here"
+    assert kept[0]["viewers"] is True and suite_list.read(file).state == "ok" and sorted(p.name for p in tmp_path.iterdir()) == ["suite.json"]
+    assert _offer(APPS[:3])[1]["same"] is True
+    _offer(APPS[:2], keep=True)
+    assert len(json.loads((tmp_path / "suite.json.before").read_text(encoding="utf-8"))["apps"]) == 3, "the one before is still there"
+
+
+@pytest.mark.parametrize("raw", [b"", b"{", b"[]", b'{"apps": 4}', b'{"apps": [1, 2]}', json.dumps({"apps": APPS[:1]}).encode(), b"\xff\xfe"], ids=["nothing", "cut", "a list", "a number", "no apps", "one app", "not text"])
+def test_what_is_no_list_is_refused(monkeypatch, tmp_path, raw):
+    monkeypatch.setenv("AIRGPT_SUITE_FILE", str(tmp_path / "suite.json"))
+    code, got = suite_bar.offered(raw)
+    assert code == 400 and got == {"ok": False, "error": "There is no list of Netie apps in this link."}
+
+
+def test_a_list_that_a_setting_names_is_left_alone(monkeypatch, tmp_path):
+    monkeypatch.setenv("AIRGPT_SUITE_FILE", str(tmp_path / "suite.json"))
+    code, got = _offer(APPS[:3], keep=True)
+    assert code == 409 and "AIRGPT_SUITE_FILE" in got["error"] and list(tmp_path.iterdir()) == []
+
+
 def test_crew_that_airgpt_starts_writes_the_same_file(monkeypatch, tmp_path):
     """An owner adds the apps on Crew's page, and AirGPT shows them. Nobody edits a file or a setting."""
     monkeypatch.setenv("AIRGPT_SUITE_FILE", str(tmp_path / "suite.json"))
@@ -129,6 +168,15 @@ class TheListOverHttp(GuestBoundaryBase):
         assert self.asked == [] and not self.needs.called
         _code, headers, _got = self._call("GET", "/suite.json", {"Origin": "https://evil.example"})
         assert "access-control-allow-origin" not in {k.lower() for k in headers}
+
+    def test_only_this_pc_takes_a_list(self):
+        self._arm()
+        with mock.patch.object(suite_bar, "offered") as took:
+            for headers in (self._guest(), {"Origin": "https://evil.example"}, {"Host": "evil.example"}):
+                assert self._call("POST", "/api/suite", headers, {"apps": APPS[:3], "keep": True})[0] in (401, 403)
+            assert not took.called
+            took.return_value = (200, {"ok": True})
+            assert self._call("POST", "/api/suite", {}, {"apps": APPS[:3]})[0] == 200 and took.called
 
     def test_a_joined_phone_sees_what_was_opened_to_viewers(self):
         self._arm()

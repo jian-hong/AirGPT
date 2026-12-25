@@ -1397,6 +1397,7 @@ _HOST_ONLY_PREFIXES: tuple[str, ...] = (
     "/api/git/",        # repo status/diff/checkout/branches
     "/api/agents/",     # agent listing + run (code-execution surface)
     "/api/crew",        # helpers, approvals and schedules on Netie Crew (crew_link.py)
+    "/api/suite",       # takes the list of Netie apps for the switcher (suite_bar.py)
     "/api/cortex/",     # agent-brain queue/settings/runs/recipes/isolation
     "/api/workflows",   # background phased subagent fan-out (runs tools)
     "/api/invoke/",     # create/update rules & skills (workspace write)
@@ -7377,6 +7378,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/crew" or path.startswith("/api/crew/"):
             return self._crew(path)
+        if path == "/api/suite":
+            import suite_bar
+            return self._json(*suite_bar.offered(self._body()))
         if path == "/api/establish":
             return self._handle_establish()
 
