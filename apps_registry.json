@@ -1,6 +1,6 @@
 {
   "version": 4,
-  "note": "Canonical local ports \u2014 one app per port. Never reuse. Discovery via /api/apps.",
+  "note": "Canonical local ports — one app per port. Never reuse. Discovery via /api/apps.",
   "apps": [
     {
       "id": "airgpt",
@@ -15,16 +15,6 @@
       ],
       "kind": "self",
       "open": "browser"
-    },
-    {
-      "id": "netie",
-      "name": "Netie",
-      "port": 8020,
-      "health": "/crew/health",
-      "url": "http://127.0.0.1:8020/app",
-      "kind": "detect",
-      "open": "browser",
-      "note": "python -m CortexOS.crew.server"
     },
     {
       "id": "dms-v1",
@@ -63,6 +53,38 @@
       "open": "browser"
     },
     {
+      "id": "crew",
+      "name": "Netie Crew",
+      "port": 8020,
+      "health": "/crew/health",
+      "url": "http://127.0.0.1:8020/app",
+      "cwd": "D:/Cortex",
+      "start": [
+        "pwsh",
+        "-NoProfile",
+        "-File",
+        "scripts/start_crew.ps1",
+        "-Port",
+        "8020"
+      ],
+      "kind": "external",
+      "open": "browser",
+      "audience": "business",
+      "about": "The team workspace: messages, mail, calendar, documents, tables and helpers that do routine work."
+    },
+    {
+      "id": "dropconvert",
+      "name": "DropConvert",
+      "port": 8790,
+      "health": "/api/health",
+      "url": "http://127.0.0.1:8790/",
+      "kind": "detect",
+      "open": "browser",
+      "audience": "business",
+      "note": "DropConvert starts with Windows once it is installed. Install it, or start it from the Start menu.",
+      "about": "Turns PDF, Word, Excel, slides, recordings and pictures into clean text that an AI can read."
+    },
+    {
       "id": "ltx2",
       "name": "LTX-2 Video",
       "port": 8041,
@@ -88,7 +110,7 @@
       "url": "http://127.0.0.1:8765/",
       "kind": "surface",
       "open": "panel",
-      "note": "In-process AirGPT workspace \u2014 no extra TCP port"
+      "note": "In-process AirGPT workspace — no extra TCP port"
     },
     {
       "id": "openforge",
@@ -98,7 +120,7 @@
       "url": "http://127.0.0.1:8765/",
       "kind": "surface",
       "open": "panel",
-      "note": "In-process AirGPT workspace \u2014 shares AirGPT :8765"
+      "note": "In-process AirGPT workspace — shares AirGPT :8765"
     },
     {
       "id": "vllm",
@@ -169,7 +191,7 @@
       "url": "http://127.0.0.1:20128/",
       "kind": "detect",
       "open": "browser",
-      "note": "OmniRoute free gateway \u2014 enable from Key Vault"
+      "note": "OmniRoute free gateway — enable from Key Vault"
     },
     {
       "id": "vdml-sheet-demo",

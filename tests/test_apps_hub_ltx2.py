@@ -18,7 +18,8 @@ def test_registry_unique_ports():
     assert by_id["dms-v1"] == 3000
     assert by_id["dms-v2"] == 8010
     assert by_id["ltx2"] == 8041
-    assert by_id["netie"] == 8020  # Netie Crew owns 8020
+    assert by_id["crew"] == 8020  # Netie Crew owns 8020
+    assert by_id["dropconvert"] == 8790
     assert by_id["vllm"] == 8001
     assert by_id["colibri"] == 8002
     assert by_id["openide"] == 8765

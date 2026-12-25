@@ -248,4 +248,4 @@ AirGPT’s on-device memory rail uses an **OpenVault** policy inspired by MemPal
 - Internal: **desk@netie.ai** / **hello@netie.ai**
 - Docs in repo: `HR.md` (governance roadmap), `.cursor/rules/clipdrop.mdc` (dev conventions)
 
-**Version:** AirGPT 0.9.0 (ClipDrop v5)
+**Version:** AirGPT 1.0.0 (`APP_VERSION` in `config.py`)

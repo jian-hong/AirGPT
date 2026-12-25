@@ -33,6 +33,8 @@ ThreadingHTTPServer.request_queue_size = 128
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
+import menu_profile
+
 import db
 import model_table
 import vault
@@ -385,6 +387,34 @@ def _is_online() -> bool:
     return bool(_online_cache["ok"])
 
 
+def _local_model_configured() -> bool:
+    """True when a model server on this PC or this network is set up in Settings."""
+    if not ai_engine:
+        return False
+    import ipaddress
+
+    try:
+        env = ai_engine.load_env()
+    except Exception:
+        return False
+    for kind in ("ollama", "vllm", "sglang", "colibri"):
+        end = ai_engine._local_openai_endpoint(env, kind=kind)
+        host = (urlparse(end[0]).hostname or "") if end else ""
+        if host == "localhost" or host.endswith(".local"):
+            return True
+        try:
+            if ipaddress.ip_address(host).is_private:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def _model_reachable() -> bool:
+    """The chat can be answered: by a model here with no internet at all, or by one online."""
+    return _is_online() or _local_model_configured()
+
+
 def _check_ai_rate() -> str | None:
     """Free tier: 1 AI request per minute. Licensed or BYOK users skip."""
     if app_license and app_license.get_status().get("licensed"):
@@ -416,8 +446,8 @@ def run_analysis(msg_id: int, question: str | None = None, mode: str = "general"
             db.update_ai(msg_id, status="error", analysis=err)
             bump_sync()
         return
-    if not _is_online():
-        err = "AI mode requires internet. Offline storage still works — export anytime."
+    if not _model_reachable():
+        err = "No AI model can be reached: there is no internet and no model on this PC. Your notes and files still work."
         if question:
             db.add_message(device_ip="127.0.0.1", device_name="AirGPT", text=err, kind="text", source="ai", session_id=session_id)
             bump_sync()
@@ -556,8 +586,8 @@ def run_text_chat(question: str, mode: str = "general", session_id: int = 0, res
         )
         bump_sync()
         return
-    if not _is_online():
-        db.add_message(device_ip="127.0.0.1", device_name="AirGPT", text="AI chat needs internet or local API keys. Manual local chat still works.", kind="text", source="ai", session_id=session_id)
+    if not _model_reachable():
+        db.add_message(device_ip="127.0.0.1", device_name="AirGPT", text="No AI model can be reached: there is no internet and no model on this PC. Manual notes still work.", kind="text", source="ai", session_id=session_id)
         bump_sync()
         return
     if not _ai_allowed():
@@ -570,7 +600,11 @@ def run_text_chat(question: str, mode: str = "general", session_id: int = 0, res
         return
     try:
         business = bool((app_license.get_status() if app_license else {}).get("business_features"))
-        result = ai_engine.chat_text(question, mode=mode, session_id=session_id, business_require=business, attachments=attachments)
+        evidence = ai_engine.gather_evidence(question, attachments, session_id=session_id) if attachments else None
+        result = ai_engine.chat_text(question, mode=mode, session_id=session_id, business_require=business, attachments=attachments,
+                                     **({"evidence": evidence} if evidence is not None else {}))
+        if result.get("analysis"):
+            result["analysis"] += ai_engine.figures_note(evidence)
         if len(question or "") > ai_engine.QUESTION_LIMIT and result.get("analysis"):
             result["analysis"] = ai_engine.QUESTION_CUT_NOTE + "\n\n" + result["analysis"]
         if result.get("error") == "ai_lockdown":
@@ -678,6 +712,14 @@ def _attachment_files(ids, allowed_sessions) -> list[dict]:
     return out
 
 
+def _earlier_files(session_id: int, used_ids, before_id: int) -> list[dict]:
+    """The newest files attached before in this chat, so "and in March?" still has them."""
+    used = set(_clean_attach_ids(used_ids, None))
+    ids = [int(m["id"]) for m in db.get_messages(session_id=session_id, limit=200)
+           if m.get("kind") == "file" and int(m["id"]) not in used and (not before_id or int(m["id"]) < before_id)]
+    return _attachment_files(sorted(ids, reverse=True)[:3], (session_id,))
+
+
 # Running chat streams by id, so the Stop button can reach the one it started.
 _chat_streams: dict[str, dict] = {}
 _chat_streams_lock = threading.Lock()
@@ -699,12 +741,13 @@ def _generating_sessions(only: int | None = None) -> dict[int, float]:
     return out
 
 
-def _last_turn(session_id: int, user_msg_id: int, new_file_ids=()) -> tuple[dict | None, list[dict], str]:
-    """The last question of a chat and the replies after it, for edit and regenerate.
+def _last_turn(session_id: int, user_msg_id: int, new_file_ids=(), *, any_turn: bool = False) -> tuple[dict | None, list[dict], str]:
+    """A question of a chat and what comes after it, for edit and regenerate.
 
-    Only the last turn can change: older answers were written with the messages before
-    them, and branching to keep both versions is a separate feature. Returns
-    (question, replies, "") or (None, [], why-not).
+    An edit may start at any question (`any_turn`): everything after it was written with
+    that question before it, so all of it becomes the older version (chat_versions.py).
+    Asking again is for the last question only. Returns (question, rows after it, "")
+    or (None, [], why-not).
 
     `new_file_ids` are files this very request attaches to the edited question. The page
     uploads them first, so they sit after the question; they belong to the edit and do
@@ -715,11 +758,11 @@ def _last_turn(session_id: int, user_msg_id: int, new_file_ids=()) -> tuple[dict
         return None, [], "That message is not in this chat."
     if row.get("source") == "ai" or row.get("kind") != "text":
         return None, [], "Only a question you typed can be changed."
-    after = db.get_messages(since_id=user_msg_id, limit=50, session_id=session_id)
+    after = db.get_messages(since_id=user_msg_id, limit=100000, session_id=session_id)
     mine = set(_clean_attach_ids(new_file_ids, None))
     after = [m for m in after if not (m.get("kind") == "file" and int(m.get("id") or 0) in mine)]
-    if any(m.get("source") != "ai" or m.get("kind") != "text" for m in after):
-        return None, [], "Only your last question can be changed."
+    if not any_turn and any(m.get("source") != "ai" or m.get("kind") != "text" for m in after):
+        return None, [], "Only your last question can be asked again."
     return row, after, ""
 
 
@@ -886,10 +929,10 @@ def _cortex_prompt_trace(
         "compressed": cut,
     }
     _pt.add(trace, "question", "Your message", question)
-    _pt.add(trace, "attachments", "Attached files", attach_block)
+    _pt.add(trace, "attachments", "Files, knowledge space and web results", attach_block)
     _pt.add(trace, "chat_instructions", "Chat instructions", chat_block)
     if web_search:
-        trace["notes"].append("Tools requested from Cortex: web_search, web_fetch.")
+        trace["notes"].append("AirGPT ran the web_search itself. Tool requested from Cortex: web_fetch, to open the pages found.")
     trace["notes"].append(
         "Sent to the Cortex agent loop (up to 6 steps). Cortex adds its own system "
         "prompt and tool definitions on its side. AirGPT cannot see those, so they "
@@ -905,12 +948,79 @@ def _chat_stream_events(
     history: list[dict] | None,
     abort: threading.Event,
     *,
+    ask: str = "",
+    session_id: int = 0,
+    web_search: bool = False,
+    web_query: str = "",
+    space_id: int = 0,
+    attachments: list[dict] | None = None,
+    earlier: list[dict] | None = None,
+    **kw,
+):
+    """One chat turn: gather what it may lean on, answer, then say what was used.
+
+    Files, the chosen knowledge space and the web are read once here, whichever engine
+    answers. `ask` is what the person typed (`question` may carry skill packs). The words
+    of a web search are sent to the page before the search runs.
+    """
+    ask = ask or question or ""
+    evidence = None
+    if ai_engine and not abort.is_set() and not _ai_lockdown_block() and (attachments or earlier or space_id or web_search):
+        if web_search:
+            import web_ask
+
+            web_query = web_ask.exact(web_query) or web_ask.clean_query(ask)
+            yield {"type": "web_query", "query": web_query, "session_id": session_id}
+        if attachments or space_id:
+            yield {"type": "thinking", "text": "Reading your files…", "session_id": session_id}
+        evidence = ai_engine.gather_evidence(
+            ask, attachments, earlier=earlier, session_id=session_id, space_id=space_id,
+            force_web=web_search, web_query=web_query,
+            previous=next((str(m.get("content") or "") for m in reversed(history or []) if m.get("role") == "user"), ""),
+        )
+    try:
+        import agent_tools
+
+        agent_tools.set_chat_space(space_id)
+    except Exception as e:
+        print(f"[chat-space] {str(e)[:120]}")
+    extras = ai_engine.reply_extras(evidence) if ai_engine else None
+    if extras:
+        yield {"type": "extras", "extras": extras, "session_id": session_id}
+    note = ai_engine.figures_note(evidence) if ai_engine else ""
+    wrote = False
+    for ev in _chat_answer_events(question, mode, history, abort, session_id=session_id, web_search=web_search,
+                                  attachments=attachments, evidence=evidence, **kw):
+        kind = ev.get("type")
+        wrote = wrote or kind == "token"
+        if kind == "error" and note and not wrote:
+            # No model answered, but the figure itself needs none.
+            text = "No AI model could answer, so here is the figure on its own." + note
+            yield {"type": "token", "text": text, "session_id": session_id}
+            yield {"type": "done", "analysis": text, "model": "worked out by code", "session_id": session_id, "extras": extras}
+            return
+        if kind == "done":
+            if note and ev.get("analysis"):
+                yield {"type": "token", "text": note, "session_id": session_id}
+                ev = {**ev, "analysis": str(ev["analysis"]) + note}
+            if extras:
+                ev = {**ev, "extras": extras}
+        yield ev
+
+
+def _chat_answer_events(
+    question: str,
+    mode: str,
+    history: list[dict] | None,
+    abort: threading.Event,
+    *,
     session_id: int = 0,
     model_tier: str = "high",
     thinking: bool = True,
     web_search: bool = False,
     attachments: list[dict] | None = None,
     history_older: int = 0,
+    evidence: dict | None = None,
 ):
     """Yield stream events; respects abort flag between chunks."""
     if abort.is_set():
@@ -973,10 +1083,9 @@ def _chat_stream_events(
             if prior:
                 loop_prompt = "Prior turns:\n" + "\n".join(prior) + "\n\nUser:\n" + loop_prompt
         attach_block = ""
-        if attachments and ai_engine:
-            attach_block, _rep = ai_engine._attachments_block(attachments)
-            loop_prompt += "\n" + attach_block
-            attach_block = "\n" + attach_block
+        if evidence:
+            attach_block = "".join("\n" + evidence[k] for k in ("attach_block", "space_block", "web_block") if evidence.get(k))
+            loop_prompt += attach_block
         chat_block = ""
         if session_id:
             try:
@@ -994,7 +1103,9 @@ def _chat_stream_events(
             "timeout": 180.0,
         }
         if web_search:
-            loop_kw["tools"] = ["web_search", "web_fetch"]
+            # AirGPT has searched already, with words the person was shown. Cortex may open
+            # the pages that were found, but it does not write a search of its own.
+            loop_kw["tools"] = ["web_fetch"]
         cortex = cortex_client.engine_agent_loop(loop_prompt, **loop_kw)
     except Exception as e:
         cortex = {"ok": False, "error": str(e)[:200]}
@@ -1043,8 +1154,8 @@ def _chat_stream_events(
                  else "Cortex could not finish this one, so your model is answering directly."),
         "session_id": session_id,
     }
-    if not _is_online():
-        yield {"type": "error", "text": "AI chat needs internet or local API keys. Manual local chat still works."}
+    if not _model_reachable():
+        yield {"type": "error", "text": "No AI model can be reached: there is no internet and no model on this PC. Manual notes still work."}
         return
     if not _ai_allowed():
         yield {"type": "error", "text": "Trial expired — unlock AirGPT or add your own API keys in Settings."}
@@ -1065,6 +1176,7 @@ def _chat_stream_events(
             force_web=web_search,
             attachments=attachments,
             history_older=history_older,
+            **({"evidence": evidence} if evidence is not None else {}),
         ):
             if abort.is_set():
                 return
@@ -4671,9 +4783,11 @@ class Handler(BaseHTTPRequestHandler):
                     _chat_streams[claimed_id] = {"abort": claimed_abort, "session_id": turn_sid, "started": time.time()}
                     self._stream_ids.append(claimed_id)
             turn_user, turn_replies, turn_err = _last_turn(
-                turn_sid, regen_id or replace_id, data.get("attachment_ids")
+                turn_sid, regen_id or replace_id, data.get("attachment_ids"), any_turn=bool(replace_id)
             )
             if turn_err:
+                with _chat_streams_lock:  # let go before answering, or an instant retry is told to wait
+                    _chat_streams.pop(claimed_id, None)
                 return self._json(409, {"error": turn_err})
             turn_files = _turn_file_ids(turn_sid, int(turn_user["id"]))  # the question's own files go again
             if regen_id:
@@ -4717,6 +4831,7 @@ class Handler(BaseHTTPRequestHandler):
         if isinstance(web_search_flag, str):
             web_search_flag = web_search_flag.lower() not in ("0", "false", "no", "off")
         web_search_flag = bool(web_search_flag)
+        web_query = str(data.get("web_query") or "")[:400] if web_search_flag else ""
 
         if reply_to_id and not reply_snippet:
             rm = db.get_message(reply_to_id)
@@ -4742,11 +4857,15 @@ class Handler(BaseHTTPRequestHandler):
 
         def _drop_old_turn() -> None:
             """The new answer (or a stopped part of it) is saved: only now does the old
-            answer go, and for an edit the old question with it."""
+            answer step aside, and for an edit the old question and all after it. They are
+            kept as an earlier version the person can go back to."""
             if turn_user:
-                _forget_turn_memory(session_id, str(turn_user.get("text") or ""))
-            for old in turn_replies:
-                db.delete_message(int(old["id"]))
+                for old in [turn_user, *(m for m in turn_replies if m.get("source") != "ai")]:
+                    _forget_turn_memory(session_id, str(old.get("text") or ""))
+            if turn_replies:
+                import chat_versions
+
+                chat_versions.set_aside(session_id, [int(old["id"]) for old in turn_replies])
 
         if regen_id:
             user_msg = turn_user  # same question, asked again: no second copy
@@ -4759,6 +4878,18 @@ class Handler(BaseHTTPRequestHandler):
             bump_sync()
 
         exclude_id = int(user_msg["id"]) if user_msg else 0
+        # Knowledge spaces belong to the host (as every /api/rag route does): a phone or a
+        # share guest can neither choose one nor get answers from the one chosen here.
+        space_id = 0
+        if _is_host_request(self.headers, self.client_address[0]):
+            import chat_prefs
+
+            if data.get("space_id") is not None:
+                try:
+                    chat_prefs.set_space(session_id, int(data.get("space_id") or 0))
+                except (TypeError, ValueError):
+                    return self._json(400, {"error": "space_id must be a number"})
+            space_id = chat_prefs.space(session_id)
         history_counts: dict = {}
         history = _build_chat_history(
             session_id, context_ids, reply_snippet, exclude_msg_id=exclude_id,
@@ -4826,6 +4957,7 @@ class Handler(BaseHTTPRequestHandler):
 
         restrict_links = not _is_host_request(self.headers, self.client_address[0])
         attach_files = _attachment_files(attach_ids, attach_sessions)
+        earlier_files = _earlier_files(session_id, attach_ids, exclude_id)
         cut_note = ai_engine.QUESTION_CUT_NOTE if ai_engine and len(text) > ai_engine.QUESTION_LIMIT else ""
         cut_note = turn_note + cut_note
 
@@ -4842,7 +4974,11 @@ class Handler(BaseHTTPRequestHandler):
                     model_tier=model_tier,
                     thinking=thinking_flag,
                     web_search=web_search_flag,
+                    web_query=web_query,
+                    ask=text,
+                    space_id=space_id,
                     attachments=attach_files,
+                    earlier=earlier_files,
                     history_older=history_older,
                 )
                 for ev in events:
@@ -4856,6 +4992,8 @@ class Handler(BaseHTTPRequestHandler):
                             # Kept for the reply row; the client reads it back by message id.
                             done_ev["trace"] = ev.get("trace")
                             continue
+                        if ev.get("type") == "extras":
+                            done_ev["extras"] = ev.get("extras")
                         event_q.put(ev)
                         if ev.get("type") == "token":
                             done_ev["partial"] += str(ev.get("text") or "")
@@ -4937,6 +5075,8 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 if part_row:
                     db.set_message_ai_info(int(part_row["id"]), status="stopped")
+                    if done_ev.get("extras"):
+                        db.set_message_extras(int(part_row["id"]), done_ev["extras"])
                     stop_ev.update(saved=True, message_id=int(part_row["id"]))
                     _drop_old_turn()  # a stopped regenerate or edit still replaces the old turn
                 bump_sync()
@@ -4960,6 +5100,8 @@ class Handler(BaseHTTPRequestHandler):
             if ai_row:
                 if done_ev.get("model"):
                     db.set_message_ai_info(int(ai_row["id"]), model=str(done_ev["model"]))
+                if done_ev.get("extras"):
+                    db.set_message_extras(int(ai_row["id"]), done_ev["extras"])
                 _drop_old_turn()  # regenerate or edit: the new reply takes the old turn's place
             if ai_row and isinstance(done_ev.get("trace"), dict):
                 try:
@@ -5219,6 +5361,70 @@ class Handler(BaseHTTPRequestHandler):
             if write and scoped.get("acl") == "view":
                 return 403, {"ok": False, "error": "This share is view-only."}
         return None
+
+    def _messages_out(self, payload):
+        """Chat rows for this caller. The words quoted from a knowledge space stay on the host:
+        a phone or a share guest sees which file was used, not the extract."""
+        if _is_host_request(self.headers, self.client_address[0]):
+            return payload
+
+        def walk(o):
+            if isinstance(o, list):
+                for x in o:
+                    walk(x)
+            elif isinstance(o, dict):
+                ex = o.get("extras")
+                if isinstance(ex, dict):
+                    ex["sources"] = [{k: v for k, v in x.items() if k != "text"} if x.get("kind") == "space" else x
+                                     for x in ex.get("sources") or [] if isinstance(x, dict)]
+                for v in o.values():
+                    if isinstance(v, (list, dict)):
+                        walk(v)
+
+        walk(payload)
+        return payload
+
+    def _handle_chat_version(self) -> None:
+        """POST /api/chat/version {session_id, anchor, number}: show another version of a chat."""
+        try:
+            data = json.loads(self._body().decode() or "{}")
+            sid, anchor, number = (int(data.get(k) or 0) for k in ("session_id", "anchor", "number"))
+        except (ValueError, TypeError, AttributeError):
+            return self._json(400, {"ok": False, "error": "Send session_id, anchor and number."})
+        if self._guest_scope():
+            return self._json(403, {"ok": False, "error": "A shared chat shows one version only."})
+        if sid in _generating_sessions(sid):
+            return self._json(409, {"ok": False, "error": "AirGPT is still answering in this chat. Wait for it or press Stop."})
+        import chat_versions
+
+        if sid <= 0 or not chat_versions.show(sid, anchor, number):
+            return self._json(404, {"ok": False, "error": "That version is not there any more."})
+        bump_sync()
+        return self._json(200, {"ok": True})
+
+    def _handle_web_words(self) -> None:
+        """POST /api/chat/web-words {text}: the words a web search for this question would send."""
+        import web_ask
+
+        try:
+            text = str(json.loads(self._body().decode() or "{}").get("text") or "")
+        except (ValueError, AttributeError):
+            return self._json(400, {"ok": False, "error": "Send text."})
+        return self._json(200, {"ok": True, "query": web_ask.clean_query(text[:6000]), "limit": web_ask.QUERY_MAX, "engine": "DuckDuckGo"})
+
+    def _chat_space_info(self, sid: int) -> dict | None:
+        """The knowledge space this chat answers from. Host only, like the spaces themselves."""
+        if not _is_host_request(self.headers, self.client_address[0]):
+            return None
+        import chat_prefs
+
+        spid = chat_prefs.space(sid)
+        if not spid:
+            return None
+        from rag import store as rag_store
+
+        sp = rag_store.get_space(spid)
+        return {"id": spid, "name": sp["name"]} if sp else None
 
     def _handle_chat_prefs_post(self):
         try:
@@ -5591,12 +5797,13 @@ class Handler(BaseHTTPRequestHandler):
                 "license": lic,
                 "paywall": lic.get("paywall_message", ""),
                 "online": _is_online(),
+                "menu": menu_profile.get(),
                 "ai_rate_limit_sec": AI_RATE_LIMIT_SEC,
                 "has_ai_keys": bool(
                     app_settings.get_public_settings().get("has_any_key")
                     if app_settings
                     else False
-                ),
+                ) or _local_model_configured(),
                 "network_epoch": _network_epoch,
                 "input_notes": input_notes.status() if input_notes else {"recording": False},
                 "sku": lic.get("sku", "personal"),
@@ -5653,6 +5860,7 @@ class Handler(BaseHTTPRequestHandler):
             # Non-blocking poll — long-wait starved SSE/chat threads under browser spam
             new_chat = db.get_messages(since_id=since, limit=80, session_id=sid) if since else []
             new_hist = db.get_messages(since_id=hist_since, limit=40, session_id=sid if gs else None) if hist_since else []
+            self._messages_out([new_chat, new_hist])
             # Cheap poll: reuse cached LAN URL / tunnel only — no PowerShell/netsh every tick
             cached = _lan_diag_cache.get("value") or {}
             lan_url = cached.get("lan_url")
@@ -5711,8 +5919,8 @@ class Handler(BaseHTTPRequestHandler):
             gsid = int(gs["session_id"]) if gs else None  # a share guest sees its own chat only
             if since:
                 msgs = db.get_messages(since_id=since, limit=200, session_id=gsid)
-                return self._json(200, {"messages": msgs, "latest_id": db.latest_id(), "incremental": True})
-            return self._json(200, db.messages_grouped(since_id=0, limit=500, session_id=gsid))
+                return self._json(200, self._messages_out({"messages": msgs, "latest_id": db.latest_id(), "incremental": True}))
+            return self._json(200, self._messages_out(db.messages_grouped(since_id=0, limit=500, session_id=gsid)))
 
         if path == "/api/auth/status":
             if app_auth:
@@ -5939,16 +6147,24 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 return self._json(400, {"error": "session_id must be a number"})
             fmt = (q.get("format", ["md"])[0] or "md").lower()
-            if fmt not in ("md", "json"):
-                return self._json(400, {"error": "format must be md or json"})
+            if fmt not in ("md", "json", "docx"):
+                return self._json(400, {"error": "format must be md, json or docx"})
             bad = self._chat_tools_guard(sid, write=False)
             if bad:
                 return self._json(bad[0], {"error": bad[1]})
             try:
-                fname, ctype, text = db.export_session(sid, fmt)
+                fname, ctype, text = db.export_session(sid, "md" if fmt == "docx" else fmt)
             except LookupError as e:
                 return self._json(404, {"error": str(e)})
             body = text.encode("utf-8")
+            if fmt == "docx":
+                import tempfile
+
+                import paper_export
+
+                fname, ctype = fname[:-3] + ".docx", _OFFICE_MIME[".docx"]
+                with tempfile.TemporaryDirectory() as tmp:
+                    body = paper_export.markdown_to_docx(text, Path(tmp) / "chat.docx", Path(tmp), layout="page").read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
@@ -6030,7 +6246,8 @@ class Handler(BaseHTTPRequestHandler):
             if denied:
                 return self._json(*denied)
             return self._json(200, {"ok": True, "session_id": sid,
-                                    "instructions": chat_prefs.get(sid), "limit": chat_prefs.MAX_CHARS})
+                                    "instructions": chat_prefs.get(sid), "limit": chat_prefs.MAX_CHARS,
+                                    "space": self._chat_space_info(sid)})
 
         if path == "/api/snippets":
             import snippets
@@ -6093,9 +6310,13 @@ class Handler(BaseHTTPRequestHandler):
                 grouped = db.messages_grouped(since_id=since, limit=page, session_id=session_id, before_id=before)
                 if session_id:
                     grouped["generating"] = session_id in _generating_sessions(session_id)
-                return self._json(200, grouped)
+                    if not self._guest_scope():  # a share shows the version that is open, and no other
+                        import chat_versions
+
+                        chat_versions.annotate(session_id, grouped["messages"])
+                return self._json(200, self._messages_out(grouped))
             msgs = db.get_messages(since_id=since, session_id=session_id)
-            return self._json(200, {"messages": msgs, "latest_id": db.latest_id()})
+            return self._json(200, self._messages_out({"messages": msgs, "latest_id": db.latest_id()}))
 
         if path.startswith("/data/"):
             rel = unquote(path[6:]).replace("/", os.sep)
@@ -7167,6 +7388,10 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/chat/prefs":
             return self._handle_chat_prefs_post()
+        if path == "/api/chat/version":
+            return self._handle_chat_version()
+        if path == "/api/chat/web-words":
+            return self._handle_web_words()
 
         if path == "/api/chat/cancel":
             return self._handle_chat_cancel()
@@ -7345,12 +7570,21 @@ class Handler(BaseHTTPRequestHandler):
             if msg.get("kind") == "file" and ai_engine and msg.get("filepath"):
                 # Tell the client now whether the model will be able to read this file.
                 text, why = ai_engine.extract_attachment_text(db.DATA_DIR / msg["filepath"], msg.get("filename") or "")
-                out["attach"] = {
-                    "readable": not why,
-                    "reason": why,
-                    "chars": min(len(text), ai_engine.ATTACH_MAX_CHARS_FILE),
-                    "cut": len(text) > ai_engine.ATTACH_MAX_CHARS_FILE,
-                }
+                import chat_files
+
+                out["attach"] = {"readable": not why, "reason": why, "chars": len(text), "cut": False, "note": ""}
+                if not why and Path(str(msg.get("filename") or "")).suffix.lower() in chat_files.SHEET_EXT:
+                    try:
+                        sheets = chat_files.load_sheets(db.DATA_DIR / msg["filepath"], msg.get("filename") or "")
+                    except Exception:
+                        sheets = []
+                    if sheets:
+                        out["attach"]["rows"] = sum(sh.rows for sh in sheets)
+                        out["attach"]["note"] = (
+                            f"{out['attach']['rows']:,} rows" + (f" in {len(sheets)} sheets" if len(sheets) > 1 else "")
+                            + ". Totals are worked out over every row.")
+                if not out["attach"]["note"] and len(text) > ai_engine.ATTACH_MAX_CHARS_FILE:
+                    out["attach"]["note"] = "Long file. All of it is searched for what you ask."
             return self._json(200, out)
 
         if path == "/api/clipboard":
@@ -7600,7 +7834,10 @@ class Handler(BaseHTTPRequestHandler):
             if not _is_local_host(ip):
                 return self._json(403, {"error": "host only"})
             data = json.loads(self._body().decode() or "{}")
-            out = app_settings.update_settings(data)
+            try:
+                out = app_settings.update_settings(data)
+            except ValueError as e:
+                return self._json(400, {"error": str(e)})
             try:  # a new key means the old refusal no longer applies: try it for real
                 import ai_engine as _ae
                 _ae.clear_cooldown_for_keys(data)
@@ -10071,6 +10308,7 @@ def _wait_for_port(host: str, port: int, *, seconds: float = 20.0) -> bool:
 def main():
     global _firewall_status, AI_AUTO, HOST
     HOST = resolve_bind_host()
+    menu_profile.get()  # decided before the first visit is recorded: is this a new install?
     try:
         import crashlog
         crashlog.install("airgpt")

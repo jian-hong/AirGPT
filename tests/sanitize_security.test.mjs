@@ -1,12 +1,13 @@
 /**
  * Security findings pm-agents.1 and pm-security.0: untrusted markup must not take over page ids or
  * classes, and maths, svg and diagram tokens must not be able to blow the page up.
- * Uses the real DOMPurify, marked and KaTeX from the CDN the page uses.
+ * Uses the real DOMPurify, marked and KaTeX from ui/vendor.
  *   node --test tests/sanitize_security.test.mjs
  */
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
@@ -21,15 +22,16 @@ function grab(name) {
   }
   throw new Error("unbalanced " + name);
 }
-const CDN = (u) => "https://cdn.jsdelivr.net/npm/" + u;
+// The pinned copies the page itself loads (ui/vendor), so no network is needed.
+const VENDOR = (u) => fileURLToPath(new URL("../ui/vendor/" + u, import.meta.url));
 let browser, page;
 before(async () => {
   browser = await chromium.launch();
   page = await browser.newPage();
   await page.setContent('<!doctype html><body><input id="input"><div id="chat"></div></body>');
-  await page.addScriptTag({ url: CDN("dompurify@3.1.6/dist/purify.min.js") });
-  await page.addScriptTag({ url: CDN("marked@12.0.2/marked.min.js") });
-  await page.addScriptTag({ url: CDN("katex@0.16.11/dist/katex.min.js") });
+  await page.addScriptTag({ path: VENDOR("dompurify/purify.min.js") });
+  await page.addScriptTag({ path: VENDOR("marked/marked.min.js") });
+  await page.addScriptTag({ path: VENDOR("katex/katex.min.js") });
   await page.evaluate(() => { window.esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); });
   const src = ["sanitizeHtml", "mdFallback", "renderMd", "ragSafeMoney", "ragLinkCiteChips", "ragMdHtml"].filter((n) => new RegExp("^function " + n + "\\(", "m").test(html)).map(grab).join("\n");
   const ksafe = /^const _KATEX_SAFE=[\s\S]*?^function texOk.*$/m.exec(html);

@@ -17,6 +17,7 @@
 <link rel="stylesheet" href="/ui/apple.css"/>
 <link rel="stylesheet" href="/ui/promptlens.css"/>
 <link rel="stylesheet" href="/ui/chattools.css"/>
+<link rel="stylesheet" href="/ui/sources.css"/>
 <link rel="stylesheet" href="/ui/turnedit.css"/>
 <link rel="stylesheet" href="/ui/codeblocks.css"/>
 <link rel="stylesheet" href="/ui/chatprefs.css"/>
@@ -24,18 +25,17 @@
 <link rel="stylesheet" href="/ui/snippets.css"/>
 <link rel="stylesheet" href="/ui/palette.css"/>
 <link rel="stylesheet" href="/ui/blocked-reason.css"/>
-<link rel="preconnect" href="https://fonts.googleapis.com"/>
-<!-- Fonts and maths styling load without blocking: a print-media sheet is not render-blocking and does not hold back the app script; it switches to all when it arrives. A slow or blocked CDN just means system fonts for a while. -->
-<link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" media="print" onload="this.media='all'"/>
-<noscript><link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet"/></noscript>
+<!-- Fonts and browser libraries are served from this PC (ui/vendor), never from the internet:
+     the page must look and work the same offline or behind a firewall that drops traffic. -->
+<link rel="stylesheet" href="/ui/vendor/fonts/fonts.css"/>
 <link rel="stylesheet" href="/ui/tokens.css"/>
 <link rel="stylesheet" href="/ui/base.css"/>
 <link rel="stylesheet" href="/ui/legal.css"/>
 <link rel="stylesheet" href="/ui/phone.css"/>
 <link rel="stylesheet" href="/ui/touch.css"/>
 <link rel="stylesheet" href="/ui/icons.css"/>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" media="print" onload="this.media='all'"/>
-<noscript><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css"/></noscript>
+<link rel="stylesheet" href="/ui/menu.css"/>
+<link rel="stylesheet" href="/ui/vendor/katex/katex.min.css"/>
 </head>
 <body>
 <div class="backdrop" id="backdrop" onclick="closeSide()"></div>
@@ -113,6 +113,18 @@
       <button type="button" class="nav-item" id="navProjects" onclick="showSideView('projects')">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5v-10z"/></svg>
         Projects
+      </button>
+      <button type="button" class="nav-item biz-only" id="navBizFiles" title="Your documents, with answers and sources" onclick="showRagPage()">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h9l3 3v13H6z"/><path d="M9 10h6M9 14h4"/></svg>
+        Files
+      </button>
+      <button type="button" class="nav-item biz-only" id="navBizApps" title="Apps that work with AirGPT" onclick="showAppsHubPage()">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h6v6H5zM13 5h6v6h-6zM5 13h6v6H5zM13 13h6v6h-6z"/></svg>
+        Apps
+      </button>
+      <button type="button" class="nav-item biz-only" id="navBizSettings" onclick="openSettings()">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>
+        Settings
       </button>
       <button type="button" class="nav-label" id="navLabelBuild" onclick="toggleNavSection('build')" aria-expanded="true">
         Build <span class="chev" id="navChevBuild">▼</span>
@@ -282,6 +294,7 @@
             <p class="cortex-wire-hint" id="cortexWireHint" hidden></p>
             <p class="manual-note" id="manualNote" role="status" hidden>Manual mode: the AI will not reply. Switch to AI (top right) to get an answer.</p>
             <button type="button" class="web-chip" id="webChip" hidden title="Turn web search off">Web search is on. Tap to turn off.</button>
+            <button type="button" class="web-chip" id="spaceChip" hidden title="Choose the files this chat answers from"></button>
             <div class="upload-prog" id="uploadProg" role="status" aria-live="polite" hidden></div>
             <div class="char-count" id="charCount" role="status" aria-live="polite" hidden></div>
             <div class="composer-row">
@@ -294,6 +307,7 @@
                 <div class="plus-menu" id="plusMenu" role="menu" hidden>
                   <button type="button" role="menuitem" data-pm="files"><span class="pm-ico">📎</span> Files <span class="pm-kbd">Ctrl+U</span></button>
                   <button type="button" role="menuitem" data-pm="web"><span class="pm-ico">🌐</span> Web search <span class="pm-check" id="pmWebCheck" hidden>✓</span></button>
+                  <button type="button" role="menuitem" data-pm="space"><span class="pm-ico">📚</span> Answer from my files <span class="pm-check" id="pmSpaceCheck" hidden>✓</span></button>
                   <button type="button" role="menuitem" data-pm="research"><span class="pm-ico">🔎</span> Research</button>
                   <button type="button" role="menuitem" data-pm="skills"><span class="pm-ico">📜</span> Skills</button>
                   <button type="button" role="menuitem" data-pm="connectors"><span class="pm-ico">▦</span> Connectors</button>
@@ -325,7 +339,7 @@
                 <button type="button" class="send" id="sendBtn" title="Send">↑</button>
               </div>
             </div>
-            <input type="file" id="fileIn" accept="image/*,video/*,.pdf,.txt,.md,.csv,.json,.xlsx,.zip,.doc,.docx,.ppt,.pptx" multiple/>
+            <input type="file" id="fileIn" accept="image/*,video/*,.pdf,.docx,.xlsx,.xlsm,.pptx,.csv,.tsv,.txt,.md,.rtf,.html,.htm,.eml,.json,.xml,.log" multiple/>
             <input class="ag-hide" type="file" id="camIn" accept="image/*" capture="environment"/>
           </div>
         </div>
@@ -529,6 +543,11 @@
           <div class="settings-section">
             <h4>Startup</h4>
             <label class="settings-check"><input type="checkbox" id="setAiAuto" checked onchange="_aiAutoDirty=true"/> Auto-analyze screenshots when AI mode is on</label>
+          </div>
+          <div class="settings-section">
+            <h4>Menu</h4>
+            <label class="settings-check"><input type="checkbox" id="setFullMenu" onchange="AirMenu.set(this.checked)"/> Show every tool in the menu</label>
+            <p class="hint">Off: chat, files, projects, apps and settings. On: also code, chip design, agents, hosting and the marketplace.</p>
           </div>
           <div class="settings-section">
             <h4>Privacy</h4>
@@ -856,17 +875,17 @@
 </div><!-- /legalGate -->
 <div class="toast" id="toast"></div>
 
-<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
-<!-- Must run after the three libraries above: its AMD define() makes them skip creating page globals. -->
-<script defer src="https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs/loader.js"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/mermaid@11.6.0/dist/mermaid.min.js"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+<!-- Pinned local copies (ui/vendor/VENDOR.json). Mermaid loads with the first diagram and the
+     code editor with the first opened file, because both are several megabytes. -->
+<script defer src="/ui/vendor/katex/katex.min.js"></script>
+<script defer src="/ui/vendor/marked/marked.min.js"></script>
+<script defer src="/ui/vendor/dompurify/purify.min.js"></script>
+<script defer src="/ui/vendor/html2canvas/html2canvas.min.js"></script>
 <!-- Design foundations: springs/gestures + materials, type and a11y tokens.
      Local, not CDN — the app must stay usable with no internet. -->
 <script src="/ui/motion.js"></script>
 <script src="/ui/ext.js"></script>
+<script src="/ui/menu.js"></script>
 <script src="/ui/multiplayer_demo.js"></script>
 <script>
 const $=id=>document.getElementById(id);
@@ -1437,9 +1456,9 @@ const MODES=['general','engineering','finance','ml'];
 const MODE_LABELS={general:'General',engineering:'Engineering',finance:'Finance',ml:'Machine Learning'};
 const MODE_CHIP={general:'General',engineering:'Engineering',finance:'Finance',ml:'Machine Learning'};
 const MODE_BLURBS={
-  general:'Default chat — persistent global memory & understanding about you.',
+  general:'Everyday chat. Remembers what you tell it.',
   engineering:'SerDes, PLL, circuits, and first-principles eng.',
-  finance:'Markets, valuation, risk, and semiconductor equities.',
+  finance:'Prices, costs, cash and company figures.',
   ml:'Models, training, inference, and AI systems.'
 };
 const OLD_MODES=['engineering','ml','finance'];
@@ -1860,7 +1879,9 @@ function projectLastActivity(key){
 }
 function rankedProjects(){
   const mru=mruProjects();
-  return [...MODES].sort((a,b)=>{
+  const shown=window.AirMenu?AirMenu.areas(MODES):MODES;
+  // An area that already holds chats is never hidden.
+  return MODES.filter(k=>shown.includes(k)||k===currentMode()||projectLastActivity(k)).sort((a,b)=>{
     const ta=projectLastActivity(a),tb=projectLastActivity(b);
     if(tb!==ta)return tb-ta;
     const ia=mru.indexOf(a),ib=mru.indexOf(b);
@@ -1940,6 +1961,7 @@ function pickCortexAgentHint(){
   return 'Describe the job - Cortex picks tools. /skill pack to force.';
 }
 function questionOfTheDay(track){
+  if(window.AirMenu?.business())return AirMenu.questions[daySeed()%AirMenu.questions.length];
   const pick=pickStableQotd();
   if(track)trackPref('question',String(pick.i),'open');
   return pick.q;
@@ -2033,7 +2055,7 @@ function toggleProjectMenu(){
 function renderProjectMenu(){
   const menu=$('projectMenu');if(!menu)return;
   const ranked=rankedProjects();
-  const mru=mruProjects().filter(k=>MODE_LABELS[k]);
+  const mru=mruProjects().filter(k=>MODE_LABELS[k]&&ranked.includes(k));
   let html='';
   if(mru.length){
     html+=`<div class="dd-label">Recent</div>`;
@@ -2170,9 +2192,9 @@ function openAdminPanel(e){
   return false;
 }
 const PROJECT_BLURBS={
-  general:'Default chat — persistent global memory & understanding about you.',
+  general:'Everyday chat. Remembers what you tell it.',
   engineering:'SerDes, PLL, circuits, and first-principles eng.',
-  finance:'Markets, valuation, risk, and semiconductor equities.',
+  finance:'Prices, costs, cash and company figures.',
   ml:'Models, training, inference, and AI systems.'
 };
 let _projectsSort='updated';
@@ -2287,7 +2309,8 @@ function showCenterProjects(opts){
     setProject('general',{silent:true,implicit:true});
   }
   const q=questionOfTheDay(true);
-  const invites=[
+  const biz=!!window.AirMenu?.business();
+  const invites=biz?AirMenu.tiles:[
     {id:'clipboard',kicker:'Clipboard',title:'Paste & go',body:'Type or paste a note here. It is saved in this chat.',ico:'i-clipboard'},
     {id:'research',kicker:'Research',title:'Idea → paper',body:'Long markdown, figures, Word + IEEE PDF.',ico:'i-file-text'},
     {id:'rag',kicker:'Build',title:'Knowledge spaces',body:'Ingest, rebuild, Copilot pack, ops amend.',ico:'i-book'},
@@ -2302,7 +2325,7 @@ function showCenterProjects(opts){
     <div class="hero-title">How can I help you today?</div>
     <p class="hero-sub qotd" id="centerQotd">${esc(q)}</p>
     <div class="invite-section">
-      <div class="projects-label">Try something</div>
+      <div class="projects-label">${biz?'Start here':'Try something'}</div>
       <div class="invite-grid">${invites.map(inv=>`
         <button type="button" class="invite-card" data-invite="${inv.id}">
           <div class="inv-head"><span class="inv-ico" aria-hidden="true">${airIco(inv.ico)}</span><div class="inv-kicker">${esc(inv.kicker)}</div></div>
@@ -2316,6 +2339,8 @@ function showCenterProjects(opts){
     card.onclick=()=>{
       const id=card.dataset.invite;
       if(id==='clipboard')$('input')?.focus();
+      else if(id==='attach')$('fileIn')?.click();
+      else if(id==='apps')showAppsHubPage();
       else if(id==='research')showResearchPage();
       else if(id==='rag')showRagPage();
       else if(id==='projects')showSideView('projects');
@@ -2645,7 +2670,7 @@ async function showProjectFocus(key){
           <div class="proj-stage" id="projStage" aria-live="polite"></div>
           <div class="proj-compose-row">
             <button type="button" class="btn proj-attach" id="projAttach" aria-label="Attach files">📎 Attach</button>
-            <input type="file" id="projFileIn" multiple hidden accept="image/*,video/*,.pdf,.txt,.md,.csv,.json,.xlsx,.zip,.doc,.docx,.ppt,.pptx"/>
+            <input type="file" id="projFileIn" multiple hidden accept="image/*,video/*,.pdf,.docx,.xlsx,.xlsm,.pptx,.csv,.tsv,.txt,.md,.rtf,.html,.htm,.eml,.json,.xml,.log"/>
             <button type="button" class="btn primary" id="projComposeSend">Send</button>
           </div>
         </div>
@@ -3505,6 +3530,8 @@ function updateSideNav(){
   $('navHub')?.classList.toggle('on',sideView==='hub');
   $('navDocs')?.classList.toggle('on',sideView==='docs');
   $('navLocalPorts')?.classList.toggle('on',sideView==='apps');
+  $('navBizApps')?.classList.toggle('on',sideView==='apps');
+  $('navBizFiles')?.classList.toggle('on',onRag);
   $('navMarket')?.classList.toggle('on',sideView==='marketplace');
   $('navHosting')?.classList.toggle('on',sideView==='hosting');
   $('navSeek')?.classList.toggle('on',sideView==='seek');
@@ -6405,6 +6432,7 @@ async function showAppsHubPage(quiet){
   let pkgs={apps:[],ok:false};
   try{d=await api('/api/apps').then(r=>r.json())}catch(e){}
   try{pkgs=await api('/api/cortex/apps').then(r=>r.json())}catch(e){}
+  if(window.AirMenu?.business()){$('chat').innerHTML=businessAppsHtml(d.apps||[]);return}
   const conflicts=(d.port_conflicts_in_registry||[]).length
     ?`<p class="hint" style="color:#e6b84d">Registry port conflict: ${(d.port_conflicts_in_registry||[]).join(', ')}</p>`:'';
   const cards=(d.apps||[]).map(a=>{
@@ -6457,6 +6485,19 @@ async function showAppsHubPage(quiet){
     <div class="apps-hub-grid">${cards}</div>
     <p class="hint" style="margin-top:14px">Canonical: ${(d.apps||[]).filter(a=>a.kind!=='surface').map(a=>esc(a.name)+' :'+esc(String(a.kind==='self'?(location.port||a.port):a.port))).join(' · ')}</p>
   </div>`;
+}
+// The Apps page of the business menu: what each app is for and one button. No ports or folders.
+function businessAppsHtml(apps){
+  const cards=apps.filter(a=>a.audience==='business').map(a=>{
+    const act=a.running
+      ?`<button type="button" class="btn primary" data-call="appsHubOpen" data-arg="${esc(a.id)}">Open</button>`
+      :a.can_start?`<button type="button" class="btn primary" data-call="appsHubOpen" data-arg="${esc(a.id)}">Start and open</button>`
+      :`<p class="ah-blocked-reason">Not running. ${esc(a.launch_hint||'Start it on this PC, then check again.')}</p><button type="button" class="btn" data-call="showAppsHubPage" data-arg="1">Check again</button>`;
+    return `<div class="apps-hub-card" data-app="${esc(a.id)}"><div class="ah-top"><h4>${esc(a.name)}</h4><span class="ah-badge" data-slot="badge" data-state="${a.running?'on':'off'}">${a.running?'Running':'Off'}</span></div>
+      <p>${esc(a.about||'')}</p><div class="ah-actions">${act}</div></div>`;
+  }).join('');
+  return `<div class="cortex-page chat-page-enter"><div class="netie-hero"><div class="netie-hero-top"><h2>Apps</h2></div>
+    <p class="netie-tag">Apps on this PC that work with AirGPT.</p></div><div class="apps-biz">${cards||'<p class="hint">No apps yet.</p>'}</div></div>`;
 }
 function cortexPkgCardHtml(a){
   const about=a.about||{};
@@ -11104,16 +11145,33 @@ function renderMd(md){
   const mathBlocks=[];
   const mathNonce=Math.random().toString(36).slice(2,10);
   const mathTok=h=>`KXMATH${mathNonce}T${mathBlocks.push(h)-1}ENDTOKEN`;
-  s=s.replace(/\$\$([\s\S]+?)\$\$/g,(m,tex)=>{
+  // A dollar sign is money far more often than maths in a business answer. A pair counts as
+  // maths only when both signs hug the formula, neither touches a letter or number on its
+  // outer side (S$40, US$6,200), and the inside is not an amount followed by plain words.
+  // Whatever fails this keeps its dollar signs. Code is never searched for maths.
+  const isMath=(tex,before,after)=>{
+    if(/[\w\\$]$/.test(before)||/^\d/.test(after))return false;
+    if(/^[\s),;:%\]]/.test(tex)||/(?:\s|\*\*|[\\])$/.test(tex)||/(?:^|[^\^_])[:,;(\[\/|=+\-\u2013\u2014<>&]$/.test(tex))return false;
+    return !(/^[\d.,]+/.test(tex)&&/[\s)\]*(\/][A-Za-z]{2,}/.test(tex)&&!/[\\^_={}]/.test(tex));
+  };
+  const drawMath=t=>t.replace(/\$\$([\s\S]+?)\$\$/g,(m,tex)=>{
     if(!texOk(tex))return mathTok(`<pre>${esc(tex)}</pre>`);
     try{return mathTok(katex.renderToString(tex,{displayMode:true,throwOnError:false,..._KATEX_SAFE}));
     }catch(e){return mathTok(`<pre>${esc(tex)}</pre>`)}
-  });
-  s=s.replace(/\$([^$\n]+?)\$/g,(m,tex)=>{
-    if(!texOk(tex))return esc(tex);
-    try{return mathTok(katex.renderToString(tex,{displayMode:false,throwOnError:false,..._KATEX_SAFE}));
-    }catch(e){return esc(tex)}
-  });
+  }).split('\n').map(line=>{
+    let out='',i=0;
+    for(;;){
+      const a=line.indexOf('$',i);if(a<0)return out+line.slice(i);
+      const z=line.indexOf('$',a+1);if(z<0)return out+line.slice(i);
+      const tex=line.slice(a+1,z);
+      if(!isMath(tex,line.slice(Math.max(0,a-1),a),line.slice(z+1,z+2))){out+=line.slice(i,z);i=z;continue;}
+      out+=line.slice(i,a);i=z+1;
+      if(!texOk(tex)){out+=esc(tex);continue;}
+      try{out+=mathTok(katex.renderToString(tex,{displayMode:false,throwOnError:false,..._KATEX_SAFE}));
+      }catch(e){out+=mathTok(esc('$'+tex+'$'))}
+    }
+  }).join('\n');
+  s=s.split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/).map((part,i)=>i%2?part:drawMath(part)).join('');
   let html=window.marked?marked.parse(s,{breaks:true}):mdFallback(s);
   html=sanitizeHtml(html);
   if(mathBlocks.length){
@@ -11227,10 +11285,24 @@ function cleanMermaidSvg(svg){
   });
   return box.innerHTML;
 }
+// Load one of our own scripts once. Resolves false when it cannot be loaded.
+const _airScripts={};
+function airLoadScript(src){
+  return _airScripts[src]||(_airScripts[src]=new Promise(ok=>{
+    const el=document.createElement('script');el.src=src;
+    el.onload=()=>ok(true);
+    el.onerror=()=>{delete _airScripts[src];el.remove();ok(false);};
+    document.head.appendChild(el);
+  }));
+}
 async function renderMermaidIn(root){
-  if(!window.mermaid)return;
-  initMermaid();
   const scope=root||document;
+  if(!window.mermaid){
+    if(!scope.querySelector('.mermaid:not([data-mm-done])')||typeof airLoadScript!=='function')return;
+    await airLoadScript('/ui/vendor/mermaid/mermaid.min.js');
+    if(!window.mermaid)return;
+  }
+  initMermaid();
   const nodes=[...scope.querySelectorAll('.mermaid:not([data-mm-done])')];
   for(const el of nodes){
     const raw=el.getAttribute('data-mm-src')||el.textContent||'';
@@ -11683,7 +11755,7 @@ window.renderPresence=renderPresence;
 
 // What can change on a message that is already on screen (a screenshot's analysis finishing,
 // an error, a retry). appendChatTail compares it so such a message is redrawn in place.
-function msgSig(m){return `${m.ai_status||''}:${(m.ai_analysis||'').length}:${m.ai_model||''}:${m.ai_category||''}`}
+function msgSig(m){return `${m.ai_status||''}:${(m.ai_analysis||'').length}:${m.ai_model||''}:${m.ai_category||''}:${m.version?m.version.i+'/'+m.version.n:''}`}
 function renderMsg(m){
   indexMsg(m);
   const isAi=m.source==='ai';
@@ -11697,7 +11769,7 @@ function renderMsg(m){
   );
   let inner='';
   if(m.text&&m.kind==='text'&&!isAi) inner=`<div class="user-md">${renderMd(m.text)}</div>`;
-  else if(m.text&&isAi) inner=renderAiBlock(m);
+  else if(m.text&&isAi) inner=window.ChatSources?ChatSources.link(renderAiBlock(m),m)+ChatSources.html(m):renderAiBlock(m);
   else if(m.text) inner=`<div style="font-size:11px;color:var(--muted);margin-bottom:4px">${esc(m.text)}</div>`;
   if(m.filepath){
     const u=fileUrl(m.filepath);
@@ -12427,6 +12499,7 @@ function _flushStreamPaint(){
   scrollChatIfPinned();
 }
 function beginStreamUi(userText){
+  if(!$('uploadProg')?.classList.contains('warn'))showUploadNotes([]);   // "1,000 rows" has been read by now
   hideThinking();
   _cotStreamStart=Date.now();
   _cotHadReasoning=false;
@@ -12486,6 +12559,7 @@ async function sendStream(text,extra={},again=false){
         web_search:!!(typeof webSearchArmed!=='undefined'&&webSearchArmed),
         skills:armedSkillIds(),
         skill:armedSkillIds()[0]||'',   // legacy single field — an older server reads this
+        ...(window.ChatSources?ChatSources.sendFields():{}),
         ...extra
       }),
       signal:streamAbort.signal
@@ -12530,6 +12604,7 @@ async function sendStream(text,extra={},again=false){
         if(j.session_id)adoptSessionId(j.session_id);
         if(j.stream_id)streamId=j.stream_id;
         if(ev==='stopped'||j.type==='stopped'){stoppedPayload=j;continue}
+        if(j.type==='web_query'){window.ChatSources?.webLine(j.query);continue}   // shown before the search runs
         // One plain event = one step. Concatenating them produced
         // "Connected - generating...Preparing..." as a single unreadable line.
         // kind:"reasoning" events are fragments of ONE trace (the model's own
@@ -13379,6 +13454,7 @@ async function pullInfo(){
   try{
     const d=await fetchJson('/api/info');
     info=d;
+    window.AirMenu?.apply(d.menu);
     window._backendAlive=true;
     try{if(window.MP&&MP.onInfoPayload)MP.onInfoPayload(d)}catch(e){}
     if(prevAlive===false){
@@ -13521,8 +13597,8 @@ function lastTurnIds(){
   return {q:qid,text:m.text,ai:lastAi?parseInt(lastAi.id.slice(4),10):0};
 }
 // Regenerate: ask the last question again. The server answers the same question row, so
-// there is no second copy of it, and the old reply goes when the new one is saved.
-async function regenerateLast(){
+// there is no second copy of it, and the old reply becomes an earlier version.
+async function regenerateLast(more){
   if(aiPending||sendInFlight)return toast('Wait for the reply to finish first.');
   if(document.getElementById('gen-note'))return toast('AirGPT is still answering in this chat. Wait for it or press Stop.');
   const t=lastTurnIds();
@@ -13532,14 +13608,14 @@ async function regenerateLast(){
   sendInFlight=true;
   let ok=false;
   try{
-    const r=await sendStream(t.text,{regenerate_msg_id:t.q,session_id:currentSession,context_ids:[],skills:[],skill:''},true);
+    const r=await sendStream(t.text,{regenerate_msg_id:t.q,session_id:currentSession,context_ids:[],skills:[],skill:'',...(more||{})},true);
     ok=!!r.ok;
     // Not a saved reply (failed, or stopped before any text): the old answer is still the answer.
     if(old&&!(r.ok&&!(r.stopped&&!r.saved)))old.style.display='';
   }finally{sendInFlight=false;settleQueue(ok)}
 }
-// Edit: the question goes back in the box. Sending it swaps the old question and its
-// answer for the new ones; the server does the swap (replace_msg_id).
+// Edit: the question goes back in the box. Sending it starts a new version of the chat from
+// that question; the server keeps the old one (replace_msg_id, chat_versions.py).
 let editingMsgId=0,editingSession=0,editCarryIds=[];
 function clearEdit(){editingMsgId=0;editingSession=0;editCarryIds=[];document.getElementById('editChip')?.remove()}
 function syncEditChip(){
@@ -13549,17 +13625,18 @@ function syncEditChip(){
     clearComposerDraft('s:'+editingSession);
     clearEdit();
   }else if(editingMsgId){
-    // The chat's last question is no longer the one being edited (another tab or device
-    // asked something): drop the chip, keep the text as a plain draft.
+    // The question being edited is no longer in the chat (deleted, or another version is
+    // showing): drop the chip, keep the text as a plain draft.
     const rows=document.querySelectorAll('#chat .msg[id^="msg-"]');
-    if(rows.length&&lastTurnIds().q!==editingMsgId){clearEdit();saveComposerDraft()}
+    if(rows.length&&!document.getElementById('msg-'+editingMsgId)){clearEdit();saveComposerDraft()}
   }
   purgeStaleQueue();
 }
-function editLastUser(){
+function editLastUser(id){
   if(aiPending||sendInFlight)return toast('Wait for the reply to finish first.');
   if(document.getElementById('gen-note'))return toast('AirGPT is still answering in this chat. Wait for it or press Stop.');
-  const t=lastTurnIds();
+  const row=id&&msgById[id];
+  const t=row?{q:row.id,text:row.text||''}:lastTurnIds();
   if(!t.q||!currentSession)return toast('There is nothing to edit.');
   const inp=$('input');if(!inp)return;
   if(inp.value.trim())return toast('Send or clear what is in the box first.');
@@ -13572,7 +13649,7 @@ function editLastUser(){
 function showEditChip(){
   document.getElementById('editChip')?.remove();
   const comp=document.querySelector('.composer-wrap')||document.querySelector('.composer');
-  if(comp)comp.insertAdjacentHTML('beforebegin','<div class="msg-queue-hint edit-chip" id="editChip"><span>Editing your last message. Sending it replaces that message and its answer.</span><button type="button" id="editChipCancel">Cancel</button></div>');
+  if(comp)comp.insertAdjacentHTML('beforebegin','<div class="msg-queue-hint edit-chip" id="editChip"><span>Editing your message. The chat goes on from the new one. The old version is kept.</span><button type="button" id="editChipCancel">Cancel</button></div>');
   document.getElementById('editChipCancel')?.addEventListener('click',()=>{
     clearEdit();const i=$('input');if(i){i.value='';try{autoGrowInput();updateSendVisibility()}catch(e){}}
   });
@@ -13585,6 +13662,14 @@ function resumeEdit(id,sess,text,ids){
   const inp=$('input');
   if(inp&&!inp.value.trim()){inp.value=text;try{autoGrowInput();updateSendVisibility()}catch(e){}}
   showEditChip();
+}
+// The arrows on a message that has other versions.
+async function showChatVersion(anchor,number){
+  if(aiPending||sendInFlight)return toast('Wait for the reply to finish first.');
+  const r=await api('/api/chat/version',{method:'POST',body:JSON.stringify({session_id:currentSession,anchor,number})});
+  if(!r.ok){let e='';try{e=(await r.json()).error}catch(x){}toast(e||'Could not open that version.')}
+  clearEdit();
+  await pullChat({full:true});
 }
 async function ensureChatSession(){
   if(currentSession)return currentSession;
@@ -13864,7 +13949,8 @@ function showUploadProgress(name,i,n,frac){
 function showUploadNotes(lines){
   const el=$('uploadProg');if(!el)return;
   if(!lines.length){el.hidden=true;el.innerHTML='';return}
-  el.classList.add('warn');el.hidden=false;
+  // Plain news ("1,000 rows") is not a warning.
+  el.classList.toggle('warn',lines.some(l=>/not added|cannot read|already added/.test(l)));el.hidden=false;
   el.innerHTML=lines.map(l=>`<div>${esc(l)}</div>`).join('')+'<button type="button" class="up-x" aria-label="Dismiss" onclick="showUploadNotes([])">×</button>';
 }
 // Returns {ids}: the stored message id of each document that was added, so the question can name them.
@@ -13910,8 +13996,8 @@ async function sendFiles(files){
         else if(d.ok){
           sent++;
           if(d.message&&d.message.kind==='file'&&d.message.id)result.ids.push(d.message.id);
+          if(d.attach&&d.attach.readable&&d.attach.note&&aiMode)notes.push(`${name}: ${d.attach.note}`);
           if(d.attach&&!d.attach.readable&&aiMode)notes.push(`${name} is in the chat, but the AI cannot read it: ${d.attach.reason}.`);
-          else if(d.attach&&d.attach.cut&&aiMode)notes.push(`${name} is long. The AI will read the first ${d.attach.chars.toLocaleString('en-US')} characters.`);
         }
         else{failed++;lastErr=d.error||'rejected';notes.push(`${name} was not added: ${lastErr}.`)}
       }catch(e){
@@ -13985,6 +14071,8 @@ $('plusMenu')?.addEventListener('click',e=>{
   else if(act==='web'){
     setWebSearch(!webSearchArmed);
     toast(webSearchArmed?'Web search is on until you turn it off':'Web search off');
+  }else if(act==='space'){
+    window.ChatSources?.pick();
   }else if(act==='research'){
     const el=$('input');
     if(el){
@@ -14422,6 +14510,7 @@ async function tryQrAutoLogin(){
 <script src="/ui/chattools.js"></script>
 <script src="/ui/turnedit.js"></script>
 <script src="/ui/codeblocks.js"></script>
+<script src="/ui/sources.js"></script>
 <script src="/ui/chatprefs.js"></script>
 <script src="/ui/voice.js"></script>
 <script src="/ui/snippets.js"></script>

@@ -24,6 +24,7 @@ def _ensure() -> None:
             "session_id INTEGER PRIMARY KEY, instructions TEXT NOT NULL DEFAULT '', "
             "updated_at REAL NOT NULL DEFAULT 0)"
         )
+        conn.execute("CREATE TABLE IF NOT EXISTS session_space (session_id INTEGER PRIMARY KEY, space_id INTEGER NOT NULL)")
         conn.commit()
     _ready = True
 
@@ -66,6 +67,30 @@ def set(session_id: int, text: str) -> str:  # noqa: A001 - name is the agreed A
             conn.execute("DELETE FROM session_prefs WHERE session_id=?", (sid,))
         conn.commit()
     return text
+
+
+def space(session_id: int) -> int:
+    """The knowledge space this chat answers from, or 0."""
+    sid = int(session_id or 0)
+    if sid <= 0:
+        return 0
+    _ensure()
+    with db._lock, db._connect() as conn:
+        row = conn.execute("SELECT space_id FROM session_space WHERE session_id=?", (sid,)).fetchone()
+    return int(row["space_id"] or 0) if row else 0
+
+
+def set_space(session_id: int, space_id: int) -> None:
+    sid = int(session_id or 0)
+    if sid <= 0:
+        return
+    _ensure()
+    with db._lock, db._connect() as conn:
+        if int(space_id or 0) > 0:
+            conn.execute("INSERT OR REPLACE INTO session_space(session_id,space_id) VALUES(?,?)", (sid, int(space_id)))
+        else:
+            conn.execute("DELETE FROM session_space WHERE session_id=?", (sid,))
+        conn.commit()
 
 
 def block(text: str) -> str:

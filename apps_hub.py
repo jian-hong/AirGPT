@@ -102,6 +102,8 @@ def probe(app: dict[str, Any]) -> dict[str, Any]:
         "managed": managed,
         "can_start": bool(app.get("start")) and app.get("kind") != "self",
         "launch_hint": launch_hint,
+        "about": app.get("about") or "",
+        "audience": app.get("audience") or "",
     }
 
 

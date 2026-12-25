@@ -33,6 +33,8 @@ before(async () => {
   procs.push(spawn("python3", [path.join(DEV, "run_app.py"), "--root", ROOT, "--port", String(app), "--data", path.join(tmp, "data")], { env, stdio: "ignore" }));
   BASE = `http://127.0.0.1:${app}`;
   await until(async () => (await fetch(BASE + "/")).ok);
+  // The first-run terms box covers the page until the host has accepted.
+  await fetch(BASE + "/api/legal/accept", { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"age_ok":true}' });
   browser = await chromium.launch();
 });
 after(async () => {

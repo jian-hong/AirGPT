@@ -20,8 +20,8 @@
    `no_update_server`.
 4. **Connect.** Settings Network only. Chat grid is side+main. LTX2 mock
    outputs are gitignored so CI can run `test_apps_hub_ltx2.py`.
-5. **UI (#106-#108).** Stopped Apps cards show the reason. One icon
-   per action. Styles live in `ui/*.css`. `index.html` has no style tag.
+5. **Chat, December 2026.** Page and libraries load from `ui/vendor/`.
+   Sheet sums run over every row. Web only when asked. Styles: `ui/*.css`.
 6. **RAG benches (#93).** Paraphrase success@5 64/64. File types 480/480.
    Real-doc 120/200 at 1 and 5, nDCG@10 0.6. primary50 hybrid 320/320,
    sira 44/320. Oracle stamp is `bd68822` (`3d48b3d` was never pushed).
@@ -34,9 +34,8 @@
    `AIRGPT_RAG_CRAWL`, both default off.
 10. **Also here.** S1-02, SHELL-04/05, D12, D13, phone push, rerank,
     cite-ground (all off). `/data/` Range 206/416. Open in Space host-only.
-11. **Refresh 2026-12-25** (`claude/airgpt-refresh`, draft PR): model ids in
-    `model_table.py`, `#send=` link, Netie card :8020, LTX-2 now :8041.
-    Real keys, phone, Windows not tried. `docs/research/2026-12-peers.md`.
+11. **Dec 2026.** Model ids in `model_table.py`, `#send=` link, business menu
+    for new installs. Crew :8020, LTX-2 :8041. Real keys and phone not tried.
 
 ## Next
 

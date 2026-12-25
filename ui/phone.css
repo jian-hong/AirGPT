@@ -218,7 +218,7 @@
     box-sizing:border-box;position:relative;width:44px;height:44px;padding:0;margin:0;border:0;border-radius:6px;
     font-size:0;line-height:0;color:var(--muted);background:transparent;align-items:center;justify-content:center;
   }
-  .msg .meta button.msg-copy,.msg .meta button.msg-reply,.msg .meta button.msg-lens,.msg .meta button.msg-fork,.msg.turn-last-user .meta button.msg-edit,.msg.turn-last-ai .meta button.msg-regen,.msg.turn-no-reply .meta button.msg-retry{display:inline-flex}
+  .msg .meta button.msg-copy,.msg .meta button.msg-reply,.msg .meta button.msg-lens,.msg .meta button.msg-fork,.msg.me .meta button.msg-edit,.msg.turn-last-ai .meta button.msg-regen,.msg.turn-no-reply .meta button.msg-retry{display:inline-flex}
   .msg .meta button.msg-copy::after,.msg .meta button.msg-reply::after,.msg .meta button.msg-lens::after,.msg .meta button.msg-edit::after,.msg .meta button.msg-retry::after,.msg .meta button.msg-fork::after,.msg .meta button.msg-regen::after{content:none}
   .msg .meta button.msg-copy::before,.msg .meta button.msg-reply::before,.msg .meta button.msg-lens::before,
   .msg .meta button.msg-fork::before,.msg .meta button.msg-regen::before,.msg .meta button.msg-edit::before,.msg .meta button.msg-retry::before{

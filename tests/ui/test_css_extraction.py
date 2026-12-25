@@ -286,6 +286,23 @@ def test_scripts_and_onclick_are_unchanged():
     assert len(new_clicks) > 100
 
 
+def test_every_onclick_names_a_function_the_page_defines():
+    """The move compared the scripts with the page before it. The page has changed since, so what
+    is checked now is the part that breaks: a button whose function is gone."""
+    code = PAGE + "".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "ui").glob("*.js")))
+    code += "".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "OpenIDE" / "ui").glob("*.js")))
+    clicks = re.findall(r'\bonclick="([^"]*)"', html_outside_scripts(PAGE))
+    assert len(clicks) > 100
+    missing = set()
+    for raw in clicks:
+        for name in re.findall(r"(?<![\w.$])([A-Za-z_]\w*)\s*\(", raw):
+            if name in {"if", "setTimeout", "confirm"}:
+                continue
+            if not re.search(r"function\s+" + name + r"\b|\b" + name + r"\s*=", code):
+                missing.add(name)
+    assert missing == set()
+
+
 @pytest.fixture
 def airgpt_url(tmp_path, monkeypatch):
     monkeypatch.setenv("AIRGPT_NO_BROWSER", "1")

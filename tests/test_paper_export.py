@@ -85,3 +85,31 @@ class PaperExportTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_tables_and_lists_stay_tables_and_lists_in_word(tmp_path):
+    import zipfile
+    import xml.etree.ElementTree as ET
+
+    from paper_export import markdown_to_docx
+
+    md = ("# Prices\n\nBefore.\n\n| Item | Price | Note |\n|:---|---:|---|\n| Rice | **$5,000** | a \\| b |\n"
+          "| 米 | $40 |\n\n1. First\n2. Second\n   - inner\n\nSee [the site](https://x.example/a).\nNot | a table\n")
+    for layout in ("page", "paper"):
+        p = markdown_to_docx(md, tmp_path / f"{layout}.docx", tmp_path, layout=layout)
+        with zipfile.ZipFile(p) as z:
+            root = ET.fromstring(z.read("word/document.xml"))
+        w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+        rows = [["".join(t.text or "" for t in c.iter(w + "t")) for c in r.iter(w + "tc")] for r in root.iter(w + "tr")]
+        assert rows == [["Item", "Price", "Note"], ["Rice", "$5,000", "a | b"], ["米", "$40", ""]]
+        text = "".join(t.text or "" for t in root.iter(w + "t"))
+        assert "|---" not in text and "1.First" in text and "https://x.example/a" in text and "Not | a table" in text
+        assert root.find(f".//{w}tblHeader") is not None
+
+
+def test_the_version_in_the_readme_is_the_version_of_the_app():
+    from pathlib import Path
+
+    from config import APP_VERSION
+
+    assert f"AirGPT {APP_VERSION} " in (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
