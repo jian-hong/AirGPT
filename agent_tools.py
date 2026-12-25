@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 from typing import Any, Callable
 
 import agent_store
@@ -15,10 +16,9 @@ except ImportError:
     cortex_client = None  # type: ignore
 
 try:
-    from ai_engine import retrieve_vault_snippets, web_search_snippets
+    from ai_engine import retrieve_vault_snippets
 except Exception:
     retrieve_vault_snippets = None  # type: ignore
-    web_search_snippets = None  # type: ignore
 
 
 def _audit(tool: str, args: dict, result: Any, *, ok: bool = True, run_id: int = 0, agent_id: int = 0) -> None:
@@ -549,12 +549,13 @@ def memory_forget(memory_id: int, *, run_id: int = 0, agent_id: int = 0) -> dict
 def web_search(query: str, *, run_id: int = 0, agent_id: int = 0) -> dict:
     args = {"query": query}
     try:
-        snippets = []
-        if web_search_snippets and query:
-            raw = web_search_snippets(query, max_results=5) or ""
-            if raw:
-                snippets.append({"excerpt": raw[:2000]})
-        out = {"ok": True, "snippets": snippets}
+        import web_ask
+
+        got = web_ask.run(web_ask.clean_query(query), max_results=5)
+        out = {"ok": got["ok"], "query": got["query"], "read_at": got["read_at"], "results": got["results"],
+               "snippets": [{"excerpt": f"{r['title']}\n{r['url']}\n{r['snippet']}"[:600], "url": r["url"]} for r in got["results"]]}
+        if not got["ok"]:
+            out["error"] = got["error"]
         _audit("web_search", args, out, ok=True, run_id=run_id, agent_id=agent_id)
         return out
     except Exception as e:
@@ -607,20 +608,68 @@ def rag_ingest(space_id: int = 0, path: str = "", paths: list | None = None, *, 
         return out
 
 
+# The knowledge space the person chose for the chat being answered on this thread.
+_chat_space = threading.local()
+
+
+def set_chat_space(space_id: int) -> None:
+    _chat_space.id = int(space_id or 0)
+
+
+def _pick_space(space_id: int) -> tuple[int, dict | None]:
+    """The space to read: the one named, the one chosen for this chat, or the only one there is.
+
+    With several spaces and none chosen, taking the first would answer from the wrong files,
+    so the names go back instead and the person picks.
+    """
+    from rag import store as rag_store
+
+    sid = int(space_id or 0) or int(getattr(_chat_space, "id", 0) or 0)
+    if sid > 0:
+        return sid, None
+    spaces = rag_store.list_spaces(limit=50)
+    if len(spaces) == 1:
+        return int(spaces[0]["id"]), None
+    if not spaces:
+        return 0, {"ok": False, "error": "no RAG spaces"}
+    return 0, {"ok": False, "error": "No knowledge space is chosen for this chat. Ask the person which one to use.",
+               "spaces": [{"id": s["id"], "name": s["name"]} for s in spaces]}
+
+
+def sheet_query(operation: str = "sum", column: str = "", group_by: str = "", filters: list | None = None, months: list | None = None,
+                top: int = 0, lowest: bool = False, file: str = "", sheet: str = "", *, run_id: int = 0, agent_id: int = 0) -> dict:
+    """Work out one figure or ranking over every row of a sheet attached to this chat."""
+    import chat_files
+
+    args = {"operation": operation, "column": column, "group_by": group_by, "filters": filters, "months": months, "file": file, "sheet": sheet}
+    sheets = [s for s in chat_files.turn_sheets()
+              if (not file or file.casefold() in s.file.casefold()) and (not sheet or sheet.casefold() == s.name.casefold())]
+    if not sheets:
+        out = {"ok": False, "error": "no such sheet", "sheets": [s.where for s in chat_files.turn_sheets()]}
+    else:
+        out = {"ok": False, "error": ""}
+        for s in sheets:
+            try:
+                r = chat_files.calculate(s, operation or "sum", column, filters=filters, group_by=group_by,
+                                         months=[str(m) for m in months or []] or None, top=int(top or 0), lowest=bool(lowest))
+                r["groups"] = r["groups"][:200] if "groups" in r else None
+                out = {"ok": True, "in_words": chat_files.say(r if r["groups"] is not None else {k: v for k, v in r.items() if k != "groups"}), "rows_used": r["rows_used"], "rows_total": r["rows_total"]}
+                break
+            except (ValueError, TypeError, AttributeError) as e:
+                out["error"] = out["error"] or str(e)[:300]
+    _audit("sheet_query", args, {"ok": out["ok"]}, ok=out["ok"], run_id=run_id, agent_id=agent_id)
+    return out
+
+
 def rag_search(query: str, space_id: int = 0, depth: str = "high", *, run_id: int = 0, agent_id: int = 0) -> dict:
     args = {"query": query, "space_id": space_id, "depth": depth}
     try:
         from rag import retrieve as rag_retrieve
-        from rag import store as rag_store
 
-        sid = int(space_id or 0)
-        if sid <= 0:
-            spaces = rag_store.list_spaces(limit=1)
-            if not spaces:
-                out = {"ok": False, "error": "no RAG spaces"}
-                _audit("rag_search", args, out, ok=False, run_id=run_id, agent_id=agent_id)
-                return out
-            sid = int(spaces[0]["id"])
+        sid, out = _pick_space(space_id)
+        if out:
+            _audit("rag_search", args, out, ok=False, run_id=run_id, agent_id=agent_id)
+            return out
         out = rag_retrieve.search(sid, query, depth=depth or "high", top_k=8, debug=False)
         _audit("rag_search", args, {"ok": out.get("ok"), "trace_id": out.get("trace_id")}, ok=bool(out.get("ok")), run_id=run_id, agent_id=agent_id)
         return out
@@ -634,16 +683,11 @@ def rag_answer(query: str, space_id: int = 0, depth: str = "high", chat_id: int 
     args = {"query": query, "space_id": space_id, "depth": depth, "chat_id": chat_id}
     try:
         from rag import answer as rag_answer_mod
-        from rag import store as rag_store
 
-        sid = int(space_id or 0)
-        if sid <= 0:
-            spaces = rag_store.list_spaces(limit=1)
-            if not spaces:
-                out = {"ok": False, "error": "no RAG spaces"}
-                _audit("rag_answer", args, out, ok=False, run_id=run_id, agent_id=agent_id)
-                return out
-            sid = int(spaces[0]["id"])
+        sid, out = _pick_space(space_id)
+        if out:
+            _audit("rag_answer", args, out, ok=False, run_id=run_id, agent_id=agent_id)
+            return out
         out = rag_answer_mod.answer(sid, query, depth=depth or "high", chat_id=int(chat_id or 0), use_llm=True)
         _audit("rag_answer", args, {"ok": out.get("ok"), "trace_id": out.get("trace_id")}, ok=bool(out.get("ok")), run_id=run_id, agent_id=agent_id)
         return out
@@ -913,6 +957,7 @@ TOOLS: dict[str, Callable[..., dict]] = {
     "rag_ingest": rag_ingest,
     "rag_search": rag_search,
     "rag_answer": rag_answer,
+    "sheet_query": sheet_query,
     "dms_query": dms_query,
     "dms_action": dms_action,
     "constructor_ghost": constructor_ghost,
@@ -964,6 +1009,10 @@ def tool_schemas(names: list[str] | None = None) -> list[dict]:
         "rag_ingest": {"description": "Ingest path(s) into a RAG space", "params": ["space_id", "path", "paths"]},
         "rag_search": {"description": "Hybrid search a RAG space", "params": ["query", "space_id", "depth"]},
         "rag_answer": {"description": "Answer from a RAG space with citations", "params": ["query", "space_id", "depth", "chat_id"]},
+        "sheet_query": {"description": "Work out a total, average, count, highest or lowest over EVERY row of a sheet attached to this chat. "
+                        "operation: sum|avg|count|max|min. filters: [{\"column\",\"op\": =|!=|>|>=|<|<=|contains,\"value\"}]. months: [\"2026-03\"]. "
+                        "group_by: a column name or \"month\". top: how many groups to list, largest first (lowest=true for smallest first).",
+                        "params": ["operation", "column", "group_by", "filters", "months", "top", "lowest", "file", "sheet"]},
         "dms_query": {"description": "Read DMS warehouse objects (inventory/suppliers/locations/shipments/transactions/alerts) via Cortex; PII columns are never returned", "params": ["object_type", "filters", "limit"]},
         "dms_action": {"description": "Invoke a governed DMS action type (e.g. export_pptx); may return confirm_required — ask the human, then retry with confirmed=true", "params": ["action_id", "params", "confirmed"]},
         "constructor_ghost": {"description": "Compile a Constructor canvas via Cortex (no LLM run)", "params": ["nodes", "edges"]},

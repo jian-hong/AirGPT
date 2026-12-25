@@ -1,0 +1,90 @@
+/* Helpers: Netie Crew inside AirGPT (ui/helpers.js). */
+.hp h3{margin:26px 0 8px;font-size:14px;font-weight:600;color:var(--text)}
+.hp textarea,.hp-dialog textarea,.hp-name,.hp-time,.hp-dialog select{
+  width:100%;box-sizing:border-box;padding:11px 12px;border:1px solid var(--line);border-radius:10px;
+  background:var(--surface);color:var(--text);font:15px/1.5 var(--sans);resize:vertical}
+.hp textarea:focus-visible,.hp-dialog :is(textarea,select):focus-visible,.hp-name:focus-visible,.hp-time:focus-visible,.hp-main:focus-visible,.hp-idea:focus-visible{outline:2px solid var(--airgpt-ring);outline-offset:1px}
+.hp-time{width:auto;min-height:44px}
+.hp-need{display:grid;gap:10px}
+.hp-acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.hp-acts .hp-name{flex:1 1 180px;width:auto}
+:is(.hp,.hp-dialog) .btn{flex:0 0 auto}
+:is(.hp,.hp-dialog) :is(.hp-time,input,select){color-scheme:dark}
+body.theme-light :is(.hp,.hp-dialog) :is(.hp-time,input,select){color-scheme:light}
+.hp a.btn{text-decoration:none;display:inline-flex;align-items:center}
+.hp-ideas{display:grid;gap:6px;justify-items:start}
+.hp-idea{padding:8px 0;border:0;background:none;color:var(--muted);font:14px/1.45 var(--sans);text-align:left;cursor:pointer}
+.hp-idea:hover{color:var(--text)}
+.hp-idea::before{content:"+ "}
+.hp-card,.hp-note{display:grid;gap:12px;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.hp-card p,.hp-note p{margin:0;line-height:1.5}
+.hp-note{margin-bottom:16px}
+.hp-wait{border-color:var(--warn)}
+.hp-shown{margin:0;padding:10px;max-height:220px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 var(--mono);background:var(--surface2);border-radius:8px}
+.hp-field{display:grid;gap:6px;font-size:14px}
+.hp-field>span:first-child{font-size:12px;color:var(--muted)}
+.hp-plan{display:grid;gap:8px;padding:10px 0}
+.hp-plan+.hp-plan{border-top:1px solid var(--line)}
+.hp-keep{display:flex;gap:10px;align-items:flex-start;line-height:1.45}
+.hp-keep input{margin-top:4px}
+.hp-clock{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.hp-clock[hidden]{display:none}
+.hp-days{display:flex;flex-wrap:wrap;gap:6px}
+.hp-day{position:relative;cursor:pointer}
+.hp-day input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer}
+.hp-day span{display:grid;place-items:center;min-width:44px;height:44px;border:1px solid var(--line);border-radius:10px;font-size:13px;color:var(--muted)}
+.hp-day input:checked+span{background:var(--accent);border-color:var(--accent);color:var(--accent-fg,#0a0a0a)}
+.hp-day input:focus-visible+span{outline:2px solid var(--airgpt-ring);outline-offset:2px}
+.hp-list{display:grid;gap:8px}
+.hp-row{display:flex;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.hp-row.off .hp-main{opacity:.7}
+.hp-row>input[role=switch]{width:20px;height:20px;flex:none}
+.hp-main{flex:1;min-width:0;display:grid;gap:2px;padding:4px 0;border:0;background:none;color:var(--text);font:15px/1.4 var(--sans);text-align:left;cursor:pointer}
+.hp-main b{font-weight:600}
+.hp-main small{color:var(--muted);font-size:13px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.hp-dot{width:8px;height:8px;flex:none;border-radius:50%;background:var(--line)}
+.hp-dot.on{background:var(--ok)}
+.hp-tag{font-size:12px;color:var(--warn);white-space:nowrap}
+.hp-badge{margin-left:auto;min-width:18px;padding:0 5px;border-radius:9px;background:var(--warn);color:#141414;font-size:11px;line-height:18px;text-align:center}
+.hp-badge[hidden]{display:none}
+.hp-old{margin-top:28px}
+.hp-link{padding:0;border:0;background:none;color:inherit;font:inherit;text-decoration:underline;cursor:pointer}
+.hp-top{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px}
+.hp-top h2{flex:1 1 160px;margin:0}
+.hp-talk{display:grid;gap:14px;margin-bottom:18px}
+.hp-you{justify-self:end;max-width:85%;padding:10px 14px;border-radius:14px;background:var(--surface2)}
+.hp-you p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.hp-said{min-width:0;line-height:1.6;overflow-wrap:anywhere}
+.hp-text.plain{white-space:pre-wrap}
+.hp-text>:first-child{margin-top:0}
+.hp-text :is(table,pre){display:block;max-width:100%;overflow:auto}
+.hp-text :is(th,td){padding:6px 12px 6px 0;border-bottom:1px solid var(--line);text-align:left}
+.hp-did{margin:8px 0 0;padding-left:18px;color:var(--muted);font-size:13px}
+.hp-small{margin:0;color:var(--muted);font-size:13px}
+.hp .bad{color:var(--fail)}
+.hp-file{display:inline-block;margin:8px 8px 0 0;padding:8px 12px;border:1px solid var(--line);border-radius:10px;color:var(--text);font-size:13px;text-decoration:none}
+.hp-opts{display:flex;flex-wrap:wrap;gap:8px}
+.hp-opt{display:grid;gap:2px;text-align:left}
+.hp-opt small{color:var(--muted)}
+.hp-opt[aria-pressed=true]{outline:2px solid var(--accent)}
+.hp-dialog{margin:auto;width:min(520px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;box-sizing:border-box;padding:20px;border:1px solid var(--line);border-radius:16px;background:var(--bg);color:var(--text)}
+.hp-dialog[open]{display:grid;gap:14px}
+.hp-dialog::backdrop{background:rgba(0,0,0,.5)}
+.hp-dialog :is(h3,p){margin:0}
+.hp-dialog p:empty{display:none}
+.hp-when{display:flex;gap:18px}
+.hp-when label{display:flex;align-items:center;gap:6px;min-height:44px;cursor:pointer}
+.msg-hand.on{color:var(--text);border-color:var(--line)}
+@media (max-width:760px){
+  .hp-row{flex-wrap:wrap}
+  .hp-row .hp-main{flex:1 1 calc(100% - 40px)}
+  .hp textarea,.hp-dialog :is(textarea,select),.hp-name,.hp-time{font-size:16px}
+  .hp-idea,.hp-dialog .btn{min-height:44px}
+}
+@media (max-width:760px){
+  .msg .meta button.msg-hand{--ic:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 7v5l3 2'/%3E%3C/svg%3E")}
+  /* A message that names a repeating time gets the words, on a line of its own. */
+  .msg .meta button.msg-hand.on{grid-column:1/-1;width:auto;padding:0 14px;font-size:14px;line-height:1.2;color:var(--text);border:1px solid var(--line)}
+  .msg .meta button.msg-hand.on::before{content:none}
+}
+.hp-warn{color:var(--warn)}

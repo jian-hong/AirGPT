@@ -67,15 +67,18 @@ def test_every_latest_json_has_a_regenerator():
 def test_real_doc_gold_is_value_level_and_at_least_200():
     rows = rdb.questions()
     assert len(rows) >= 200
-    values = [r["value"] for r in rows]
+    values = [r["value"] for r in rows if r["style"] != "chain"]  # chain asks for the same codes, by manager
     assert len(values) == len(set(values))
     styles = {r["style"] for r in rows}
-    assert styles == {"verbatim", "synonym", "cross_file"}
+    assert styles == {"verbatim", "synonym", "cross_file", "chain"}
     for r in rows:
         assert r["value"] and r["value"] not in r["question"]
         assert r["question"] and r["file"]
     cross = [r for r in rows if r["style"] == "cross_file"]
     assert len(cross) >= 80
+    for r in rows:
+        if r["style"] == "chain":  # neither the city nor the desk may be given away
+            assert r["city"] not in r["question"] and str(r["desk"]) not in r["question"]
     # The city question must not carry the desk number or the code.
     for r in cross:
         assert str(r["desk"]) not in r["question"]

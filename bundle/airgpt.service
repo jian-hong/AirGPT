@@ -1,0 +1,39 @@
+# AirGPT inside the agent VM (VM-2.1). Not installed by this repo.
+# Install needs the founder's GO. Steps for that day:
+#   create user airgpt (no login shell), code at /opt/airgpt with a venv,
+#   data dir /var/lib/airgpt owned by airgpt, token file at
+#   /etc/netie/service-token mode 0600 owned by airgpt.
+#   copy this file to /etc/systemd/system/airgpt.service
+#   systemctl daemon-reload, then systemctl enable --now airgpt
+# Liveness: GET http://127.0.0.1:8765/api/health (pinned by
+# tests/test_health_contract.py). The port is fixed at 8765 in clipdrop.py.
+# The token is read from the file path below. No secret value lives here.
+
+[Unit]
+Description=AirGPT (Netie agent VM, loopback only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=airgpt
+Group=airgpt
+WorkingDirectory=/opt/airgpt
+Environment=AIRGPT_BIND=127.0.0.1
+Environment=AIRGPT_TUNNEL=0
+Environment=AIRGPT_NO_BROWSER=1
+Environment=AIRGPT_DATA_DIR=/var/lib/airgpt
+Environment=NETIE_TOKEN_FILE=/etc/netie/service-token
+ExecStart=/opt/airgpt/.venv/bin/python /opt/airgpt/clipdrop.py
+Restart=on-failure
+RestartSec=5
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/airgpt
+MemoryMax=2G
+
+[Install]
+WantedBy=multi-user.target

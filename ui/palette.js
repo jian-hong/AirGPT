@@ -108,6 +108,10 @@
       function call(name){var a=Array.prototype.slice.call(arguments,1);return function(){var g=fn(name);if(!g)throw new Error('This is not available right now.');return g.apply(null,a)}}
       if(fn('newChat'))add('New chat','start fresh conversation compose',call('newChat'));
       if(fn('openSearchModal'))add('Search chats','find history messages',call('openSearchModal'));
+      if(window.AirHelpers){
+        add('Open Helpers','netie crew agents schedules routines automations tasks',function(){return window.AirHelpers.open()});
+        add('Schedule something','automation routine every day helper timer',function(){return window.AirHelpers.hand('','',true)});
+      }
       if(fn('openSettings'))add('Open settings','preferences options connect devices keys',call('openSettings'));
       if(fn('applyTheme')){
         THEMES.forEach(function(t){
@@ -118,7 +122,7 @@
       if(fn('toggleSideCollapsed'))add('Show or hide the sidebar','left panel menu collapse expand',call('toggleSideCollapsed'));
       if(fn('showWorkspace')){
         add('Go to Home','chats workspace main',call('showWorkspace','home'));
-        add('Go to Cortex workspace','agent agents cortex',call('showWorkspace','cortex'));
+        if(!(window.AirMenu&&window.AirMenu.business()))add('Go to Cortex workspace','agent agents cortex',call('showWorkspace','cortex'));
       }
       if(fn('setModelTier')){
         [['basic','Basic'],['high','High'],['max','Max']].forEach(function(t){
@@ -133,6 +137,7 @@
       }
       var CT=window.ChatTools,s;
       if((s=sub(CT,['forkLatest'])))add('Fork from latest reply','branch copy split chat',s);
+      if((s=sub(CT,['exportWord'])))add('Export chat as Word','download save docx document',s);
       if((s=sub(CT,['exportMarkdown'])))add('Export chat as Markdown','download save md',s);
       if((s=sub(CT,['exportJSON'])))add('Export chat as JSON','download save data',s);
       if((s=sub(window.Snippets,['open'])))add('Saved prompts','snippets templates reuse',s);

@@ -1,7 +1,7 @@
 /* turnedit: styles for /ui/turnedit.js. Uses the app's own tokens so both themes carry over. */
 .msg-edit,.msg-regen,.msg-retry{display:none;font-size:11px;padding:3px 8px;border-radius:5px;border:1px solid transparent;background:transparent;color:var(--muted);cursor:pointer;flex-shrink:0;font-family:inherit}
 .msg-edit:hover,.msg-regen:hover,.msg-retry:hover,.msg-edit:focus-visible,.msg-regen:focus-visible,.msg-retry:focus-visible{color:var(--text);border-color:var(--line)}
-.turn-last-user .msg-edit,.turn-last-ai .msg-regen,.turn-no-reply .msg-retry{display:inline-block}
+.msg.me .msg-edit,.turn-last-ai .msg-regen,.turn-no-reply .msg-retry{display:inline-block}
 .msg-stopped{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted);flex-shrink:0}
 /* Messages waiting for the reply to end, and the edit notice: one quiet line above the box. */
 .msg-queue-hint{display:flex;flex-wrap:wrap;gap:6px;align-items:center}

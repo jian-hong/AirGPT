@@ -2,6 +2,74 @@
 
 Append-only. Never edited, only added to. Newest first.
 
+## 2026-12-25 -- Helpers: Netie Crew inside AirGPT, schedules from a sentence, two-step file questions
+
+- New **Helpers** page, in both menus. Write one sentence ("every weekday at
+  8:30 ..."), check the name, time and days, press once. Netie Crew runs it.
+  What waits for the person (approvals, questions) is listed first; schedules
+  can be run now, switched off or deleted; reports and files open from there.
+- Any of your own chat messages can be given to a helper, now or on a
+  schedule. `/helper`, `/agents`, the command box and the home tile lead to
+  the same place, and so does "Accept and schedule" on the Seek page.
+- AirGPT keeps no helper, schedule or approval itself. `crew_link.py` is a
+  list of named operations, not a proxy: host only, this PC or a private
+  address only (`AIRGPT_CREW_URL`), no redirects. Older agents and routines
+  stay reachable from the Helpers page; retiring that code is P37.
+- Times in Chinese and Malay are read here, because Crew misses Chinese and
+  reads "8 malam" as 08:00. A rhythm Crew cannot keep ("every 2 hours",
+  "every month") is said, not silently turned into "every day".
+- Files: a question that has to look up one row to find the next ("who manages
+  the rep on order 4432?") now follows that key. Real-doc bench 120/200 to
+  200/200 on the old styles; the new three-step style is 0/40 at High and
+  40/40 at Max.
+- Combines #125 and #126. The Crew card pointed at `/health`, which Crew does
+  not have, so it always looked down; it is `/crew/health` now.
+
+## 2026-12-25 -- Refresh: current models, Netie link, LTX-2 port, share link
+
+- Model ids now live in `model_table.py` (with the vendor page for each) and
+  show in Settings, API, "Models in use". Retired ids are gone. Google
+  `gemini-2.0-flash` was shut down on 2026-06-01, so Google chat and images
+  had stopped working. The Gemini key moved from the URL to a header.
+- LTX-2 Video moved from port 8020 to 8041. Netie Crew keeps 8020 and is a new
+  card in the Apps hub (link only, AirGPT does not start it).
+- `#send=<text>` puts text in the message box without sending it, so another
+  phone app can share into AirGPT. Home screen icons added.
+- `browser_snapshot` works again with current Playwright (`page.accessibility`
+  no longer exists).
+- Safe package bumps: pandas, pypdf, qrcode, zeroconf.
+- Merged the waiting branches #120, #121, #122, #124.
+- Two outdated tests fixed: the CSS extraction check compared old script text
+  with today's page, and the Apps hub check did not allow for the legal gate.
+
+## 2026-12-24 -- Chat brought up to date: money, offline, whole-file sums, sources, versions, business menu
+
+- Money: `$5,000 to $6,200` is text again. A dollar sign opens maths only when
+  what follows looks like maths (`tests/money.test.mjs`).
+- Offline: marked, DOMPurify, KaTeX, mermaid, html2canvas, the Monaco editor
+  and the two fonts are pinned copies in `ui/vendor/` (`scripts/vendor_ui.py
+  --check`, `VENDOR.json`, licences in `THIRD_PARTY_NOTICES.md`). The page asks
+  no other host for anything (`tests/offline_page.test.mjs`). A model on this
+  PC or network answers with no internet. `/p2p` still loads PeerJS (P18).
+- Web: nothing goes to a search engine unless Web search is on or the person
+  presses "Look on the web", which shows the exact words first. Markers and
+  file text are never sent. Result addresses come back with the answer.
+- Files: sums, averages, counts and rankings over a sheet are worked out by
+  code over every row (`chat_files.py`), and the reply says how many rows of
+  which sheet. A question it cannot match exactly gets no figure. A file that
+  does not fit is indexed for that chat instead of being cut. pptx, eml, rtf
+  and html can be read; kinds that cannot be read are no longer offered.
+- Sources: a reply lists the files, passages and web pages it used. A chat can
+  be tied to one knowledge space.
+- Versions: editing any question, or asking again, keeps the older version,
+  with arrows to switch (`chat_versions.py`). Nothing is deleted.
+- Word: tables, lists and links survive, and a whole chat can be saved as docx.
+- Menu: new installs show Chat, Projects, Files, Apps and Settings. One switch
+  in Settings > General shows every tool. Installs in use keep their menu.
+- Apps: Cortex Crew (8020) and DropConvert (8790) are listed. LTX-2 Video moved
+  from 8020 to 8041.
+- The README names the same version as the app (`APP_VERSION`, with a test).
+
 ## 2026-12-02 -- RAG-RR-01 and RAG-CITE-01: blended rerank, grounded citations (#95 #96)
 
 - PR #90 (`claude/bold-thompson-botaig`) is superseded. It is not an ancestor

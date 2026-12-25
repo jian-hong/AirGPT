@@ -58,6 +58,12 @@ def get_public_settings() -> dict:
 
 
 def update_settings(updates: dict) -> dict:
+    if "menu" in updates:
+        import menu_profile
+
+        menu_profile.set_(str(updates["menu"]))
+        if len(updates) == 1:
+            return {**get_public_settings(), "menu": menu_profile.get()}
     env = _parse_env()
     lines: list[str] = []
     if ENV_FILE.is_file():

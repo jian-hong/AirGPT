@@ -110,6 +110,9 @@ CLASS_FOR_STYLE = {
 KEEP_DISPLAY_NONE_IDS = ("projectsSection", "tunnelPasscodeBtn", "ghDisconnectBtn")
 
 
+UI03_COMMIT = "0898d9eb6727b7bf9e4ae34400cbb37b1bda44af"
+
+
 def _git_show(ref: str) -> str | None:
     try:
         data = subprocess.check_output(
@@ -123,7 +126,7 @@ def _git_show(ref: str) -> str | None:
 
 
 def base_index() -> str:
-    for ref in ("origin/cursor/scale-integrate-aa91", "cursor/scale-integrate-aa91"):
+    for ref in ("767a79a1083257bf4ab3cdaec35d8b87201bd7a6",):
         text = _git_show(ref)
         if text and "<style" in text.lower():
             return text
@@ -269,14 +272,35 @@ def _without_legal_gate(script: str) -> str:
 
 
 def test_scripts_and_onclick_are_unchanged():
+    # This checks that the UI-03 commit moved styles only. It compares that commit with its
+    # parent: comparing with today's page would forbid every later script change.
     old = base_index()
+    moved = _git_show(UI03_COMMIT)
+    assert moved, "the UI-03 commit is not in git"
     old_scripts = script_tags(old)
-    new_scripts = [_without_legal_gate(s) for s in script_tags(PAGE)]
+    new_scripts = [_without_legal_gate(s) for s in script_tags(moved)]
     assert new_scripts == old_scripts
     old_clicks = re.findall(r'onclick\s*=\s*(?:"[^"]*"|\'[^\']*\')', old)
-    new_clicks = re.findall(r'onclick\s*=\s*(?:"[^"]*"|\'[^\']*\')', PAGE)
+    new_clicks = re.findall(r'onclick\s*=\s*(?:"[^"]*"|\'[^\']*\')', moved)
     assert new_clicks == old_clicks
     assert len(new_clicks) > 100
+
+
+def test_every_onclick_names_a_function_the_page_defines():
+    """The move compared the scripts with the page before it. The page has changed since, so what
+    is checked now is the part that breaks: a button whose function is gone."""
+    code = PAGE + "".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "ui").glob("*.js")))
+    code += "".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "OpenIDE" / "ui").glob("*.js")))
+    clicks = re.findall(r'\bonclick="([^"]*)"', html_outside_scripts(PAGE))
+    assert len(clicks) > 100
+    missing = set()
+    for raw in clicks:
+        for name in re.findall(r"(?<![\w.$])([A-Za-z_]\w*)\s*\(", raw):
+            if name in {"if", "setTimeout", "confirm"}:
+                continue
+            if not re.search(r"function\s+" + name + r"\b|\b" + name + r"\s*=", code):
+                missing.add(name)
+    assert missing == set()
 
 
 @pytest.fixture

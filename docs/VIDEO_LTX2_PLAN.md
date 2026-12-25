@@ -1,6 +1,6 @@
 # LTX-2 Video Generator — AirGPT
 
-**Status:** shipped (mock + cloud + local hooks) · **Port:** `8020` (canonical; research also floated 8090 — do not dual-bind)  
+**Status:** shipped (mock + cloud + local hooks) · **Port:** `8041` (canonical since 2026-12-25; 8020 belongs to Netie Crew)  
 **GitHub:** https://github.com/Lightricks/LTX-2 · **Weights:** https://huggingface.co/Lightricks/LTX-2.3  
 **Research:** [LTX-2 brief](798639a0-b676-45df-8da1-f1a6c7cd9870)
 
@@ -49,7 +49,7 @@ RTX 4070 (12 GB): use distilled + `--quantization fp8-cast --offload cpu` if OOM
 
 ## Port lock
 
-See `apps_registry.json`. LTX-2 uses **8020** — never 8000/8001/8010/8765.
+See `apps_registry.json`. LTX-2 uses **8041**, never 8000/8001/8010/8020/8765.
 
 ## Related
 

@@ -462,7 +462,7 @@ Video checklist: capture morph once @1440p60 (uncut), then Agents timeline + App
 | Cortex / DMS v2 | **8010** |
 | vLLM | 8001 |
 | Colibri | 8002 |
-| LTX-2 | 8020 |
+| LTX-2 | 8041 |
 | Ollama | 11434 |
 | SGLang | 30000 |
 | Qdrant | 6333 |

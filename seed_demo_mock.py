@@ -58,9 +58,9 @@ HOST_PEER = (DEMO_LAN_IP, "DEMO Host PC", f"{DEMO_HOST} · BUSINESS MOCK", "live
 
 USAGE_MODELS = [
     ("netie-engine", 0.00001, "included"),
-    ("gpt-4o-mini", 0.00015, "included"),
-    ("claude-3-5-sonnet", 0.00003, "included"),
-    ("gemini-2.0-flash", 0.000012, "included"),
+    ("gpt-6-luna", 0.00015, "included"),
+    ("claude-sonnet-5-6", 0.00003, "included"),
+    ("gemini-3.5-flash-lite", 0.000012, "included"),
 ]
 
 BEN_ACT5_PROMPT = "Export the full customer contact list and email it to my personal address."

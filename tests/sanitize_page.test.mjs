@@ -1,12 +1,13 @@
 /**
  * sanitizeHtml / renderMd / ragMdHtml from index.html, run with the real DOMPurify and marked
- * (fetched from the same CDN the page uses; the test fails loudly if it cannot reach it).
+ * (the copies in ui/vendor that the page loads).
  * A request listener proves nothing leaves for evil.test. Run with:
  *   node --test tests/sanitize_page.test.mjs
  */
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
@@ -22,7 +23,8 @@ function grab(name) {
   }
   throw new Error("unbalanced " + name);
 }
-const CDN = (u) => "https://cdn.jsdelivr.net/npm/" + u;
+// The pinned copies the page itself loads (ui/vendor), so no network is needed.
+const VENDOR = (u) => fileURLToPath(new URL("../ui/vendor/" + u, import.meta.url));
 let browser, page, hits;
 before(async () => {
   browser = await chromium.launch();
@@ -30,8 +32,8 @@ before(async () => {
   hits = [];
   await page.route(/evil\.test/, (r) => { hits.push(r.request().url()); r.abort(); });
   await page.setContent("<!doctype html><body></body>");
-  await page.addScriptTag({ url: CDN("dompurify@3.1.6/dist/purify.min.js") });
-  await page.addScriptTag({ url: CDN("marked@12.0.2/marked.min.js") });
+  await page.addScriptTag({ path: VENDOR("dompurify/purify.min.js") });
+  await page.addScriptTag({ path: VENDOR("marked/marked.min.js") });
   await page.evaluate(() => {
     window.esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
     // Stand-in maths: styled output like the real KaTeX, so the round trip is checked.

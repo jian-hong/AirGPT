@@ -11,6 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGE = (ROOT / "index.html").read_text(encoding="utf-8")
+BASE_CSS = (ROOT / "ui" / "base.css").read_text(encoding="utf-8")
 
 
 def _body(name: str) -> str:
@@ -66,7 +67,9 @@ class WorkspaceGuards(unittest.TestCase):
 
     def test_project_workspace_hides_composer(self):
         # removing the .mem-fab selector once left this rule without its declaration
-        self.assertRegex(PAGE, r"body\.project-workspace-mode \.ctx-bar\s*\{display:none!important\}")
+        # AIRGPT-UI-03 (#108) moved the style rule from index.html to ui/base.css.
+        self.assertIn('<link rel="stylesheet" href="/ui/base.css"/>', PAGE)
+        self.assertRegex(BASE_CSS, r"body\.project-workspace-mode \.ctx-bar\s*\{display:none!important\}")
 
     def test_no_placeholder_built_suggestions(self):
         self.assertNotIn("airgpt_taste", _body("habitAgentActions"))

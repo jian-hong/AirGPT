@@ -38,8 +38,7 @@ after(async () => { await browser?.close(); });
 // Tap area: the 44x44 box centred on a control must hit that control (or a child, or the label around a checkbox).
 // Each control is tested on its own (the others are hidden) so the test measures the layer, not the neighbours.
 // The listed controls keep a compact look: their visible box is under 44 high; only the tap area is 44.
-const BODY2 = `<div style="padding:24px"><div class="topbar-x"><button id="sideToggleTop" class="side-toggle-top">☰</button></div>
-<div class="composer"><div class="composer-row"><button id="modelBtn">gpt</button><button id="thinkBtn">T</button><button id="micBtn">M</button><button class="cprefs-btn">Instructions</button><button class="plens-meter">12%</button></div></div>
+const BODY2 = `<div style="padding:24px"><div class="composer"><div class="composer-row"><button id="modelBtn">gpt</button><button id="thinkBtn">T</button><button id="micBtn">M</button><button class="cprefs-btn">Instructions</button><button class="plens-meter">12%</button></div></div>
 <div class="msg-queue-hint"><span class="queue-chip"><span class="queue-chip-text">later</span><button id="qx" data-qi="0">×</button></span></div>
 <div class="msg-queue-hint edit-chip"><span>Editing</span><button id="editChipCancel">Cancel</button></div>
 <div class="lan-banner" style="position:relative;height:50px"><button class="banner-x" id="bx">×</button></div>
@@ -51,8 +50,9 @@ const BODY2 = `<div style="padding:24px"><div class="topbar-x"><button id="sideT
 <label class="hub-demo-toggle"><input type="checkbox" id="hdt"> Demo mode</label>
 <div id="settingsModal"><label class="settings-check"><input type="checkbox" id="sca"> Auto</label></div></div>`;
 const TAP = ["#settingsBtn", "#bgTasksTopBtn", ".menu-btn", "#chatShareBtn", "#chatExportBtn", ".msg-copy", ".msg-reply", ".msg-lens", ".msg-fork", ".cb-copy",
-  "#sideToggleTop", "#modelBtn", "#thinkBtn", "#micBtn", ".cprefs-btn", ".plens-meter", "#qx", "#editChipCancel", "#bx", "#rb", "#rt", "#rs", "#tc", "#hubLockdownBtn", "#sk", "#bgr", "#bgc", "#bgf", "#hdt", "#sca"];
-const COMPACT = ["#settingsBtn", "#bgTasksTopBtn", ".menu-btn", "#chatShareBtn", "#chatExportBtn", ".msg-copy", ".msg-reply", ".msg-lens", ".msg-fork", ".cb-copy", "#sideToggleTop", "#modelBtn", "#thinkBtn", "#micBtn", ".cprefs-btn", ".plens-meter", "#qx", "#editChipCancel", "#rb", "#rt", "#rs", "#tc", "#bgf"]; // Add an API key is already a 44px button on a phone
+  "#modelBtn", "#thinkBtn", "#micBtn", ".cprefs-btn", ".plens-meter", "#qx", "#editChipCancel", "#bx", "#rb", "#rt", "#rs", "#tc", "#hubLockdownBtn", "#sk", "#bgr", "#bgc", "#bgf", "#hdt", "#sca"];
+// The phone menu button is a full 44px button on purpose (ui/base.css, body.phone-client .menu-btn).
+const COMPACT = ["#settingsBtn", "#bgTasksTopBtn", "#chatShareBtn", "#chatExportBtn", ".msg-copy", ".msg-reply", ".msg-lens", ".msg-fork", ".cb-copy", "#modelBtn", "#thinkBtn", "#micBtn", ".cprefs-btn", ".plens-meter", "#qx", "#editChipCancel", "#rb", "#rt", "#rs", "#tc", "#bgf"]; // Add an API key is already a 44px button on a phone
 
 async function tapAreas(opts) {
   browser ||= await chromium.launch();

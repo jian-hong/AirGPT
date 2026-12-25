@@ -5,7 +5,7 @@ Modes (auto-selected):
   2. local  — LTX2_ROOT with uv/python distilled pipeline (GPU)
   3. mock   — ffmpeg color bars / placeholder mp4 (CI + no GPU)
 
-Also runnable as sidecar:  python -m ltx2_video --serve --port 8020
+Also runnable as sidecar:  python -m ltx2_video --serve --port 8041
 In-process API used by clipdrop: submit / status / result
 """
 from __future__ import annotations
@@ -30,7 +30,7 @@ from config import DATA_DIR, ROOT
 JOBS_DIR = DATA_DIR / "video_jobs"
 OUT_DIR = ROOT / "video-assets" / "08-ltx2-outputs"
 LTX_CLOUD = "https://api.ltx.video"
-DEFAULT_PORT = 8020
+DEFAULT_PORT = 8041
 
 _jobs: dict[str, dict[str, Any]] = {}
 _lock = threading.Lock()

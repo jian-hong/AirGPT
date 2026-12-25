@@ -5,7 +5,7 @@ policy, a city-to-desk memo, a spreadsheet ledger full of look-alike rows, a
 PDF page and a Word cover letter. Gold is the value itself (a code), not "a
 passage came back".
 
-Three styles:
+Four styles:
 
   verbatim   the question uses the document's words and the account name
   synonym    the account name is kept; "retention period" is asked as
@@ -15,6 +15,10 @@ Three styles:
              ledger.xlsx, under hundreds of penalty rows that do not name
              the city. The desk number is a bare number, which the retriever
              does not treat as a name, and the word penalty is everywhere.
+
+  chain      one step longer: the question names a manager, managers.md gives the
+             manager's city, the memo gives that city's desk, the ledger gives
+             the code. Added when the key hop (rag/retrieve.py) solved cross_file.
 
 success@k: the gold code occurs in the top k hit texts.
 nDCG@10: binary, one relevant hit, 1/log2(rank+2) if that hit is inside 10
@@ -48,6 +52,7 @@ for _p in (str(ROOT), str(RAG)):
 N_VERBATIM = 80
 N_SYNONYM = 40
 N_CROSS = 80
+N_CHAIN = 40
 N_DISTRACTOR_ROWS = 300
 
 _STEMS = [
@@ -81,6 +86,11 @@ def _names(n: int) -> list[str]:
         out.append(name)
         i += 1
     return out
+
+
+def _manager(i: int) -> str:
+    """One word, unlike any city or account name, so it can only be found in managers.md."""
+    return ["Ada", "Bo", "Cy", "Di", "Ed", "Flo", "Gus", "Hal"][i % 8] + ["quist", "worth", "ford", "mond", "gate"][i // 8]
 
 
 def questions() -> list[dict]:
@@ -119,9 +129,19 @@ def questions() -> list[dict]:
             "desk": i + 1,
             "city": city,
         })
+    for i, r in enumerate([r for r in rows if r["style"] == "cross_file"][:N_CHAIN]):
+        rows.append({
+            "id": f"c-{i + 1:03d}",
+            "style": "chain",
+            "question": f"What is the penalty code for the account run by {_manager(i)}?",
+            "value": r["value"],
+            "file": "ledger.xlsx",
+            "desk": r["desk"],
+            "city": r["city"],
+        })
     if len(rows) < 200:
         raise RuntimeError(f"only {len(rows)} questions")
-    values = [r["value"] for r in rows]
+    values = [r["value"] for r in rows if r["style"] != "chain"]  # chain asks for the same codes, by manager
     if len(values) != len(set(values)):
         raise RuntimeError("gold values are not unique")
     for r in rows:
@@ -178,6 +198,11 @@ def write_corpus(dest: Path | None = None) -> Path:
     for r in cross:
         memo.append(f"City {r['city']} maps to desk {r['desk']}.")
     (dest / "desks.md").write_text("\n".join(memo) + "\n", encoding="utf-8")
+
+    heads = ["# Managers", "", "Who runs which office.", ""]
+    for i, r in enumerate(r for r in qs if r["style"] == "chain"):
+        heads.append(f"{_manager(i)} runs the office in {r['city']}.")
+    (dest / "managers.md").write_text("\n".join(heads) + "\n", encoding="utf-8")
 
     import openpyxl
     wb = openpyxl.Workbook()
@@ -241,7 +266,7 @@ def run(corpus: Path | None = None, top_k: int = 10, depth: str = "high") -> dic
     corpus = Path(corpus) if corpus else CORPUS
     gold = json.loads((corpus / "gold.json").read_text(encoding="utf-8"))
     files = [corpus / name for name in (
-        "register.md", "policy.html", "desks.md", "ledger.xlsx", "noise.md", "cover.docx", "notice.pdf",
+        "register.md", "policy.html", "desks.md", "managers.md", "ledger.xlsx", "noise.md", "cover.docx", "notice.pdf",
     )]
     missing = [str(p) for p in files if not p.is_file()]
     if missing:
@@ -262,7 +287,7 @@ def run(corpus: Path | None = None, top_k: int = 10, depth: str = "high") -> dic
             raise SystemExit(f"ingest failed: {ing}")
 
         by = {s: {"n": 0, "success_at_1": 0, "success_at_5": 0, "ndcg_at_10": 0.0} for s in
-              ("verbatim", "synonym", "cross_file")}
+              ("verbatim", "synonym", "cross_file", "chain")}
         misses = {s: [] for s in by}
         ndcg_sum = 0.0
         s1 = s5 = 0
@@ -307,7 +332,9 @@ def run(corpus: Path | None = None, top_k: int = 10, depth: str = "high") -> dic
                 "Retrieval only, hash embedder, committed documents under tests/RAG/real_docs, "
                 "no model call. Gold is a value (a code), not merely that some passage was "
                 "returned. cross_file asks for a code that is not in the memo the city "
-                "appears in. Measures; rag/ was not tuned to this pack. A saturated "
+                "appears in; chain needs one file more. The key hop in rag/retrieve.py was written "
+                "after reading the cross_file misses, so cross_file is no longer a blind test: "
+                "tests/test_rag_key_hop.py holds the unseen shapes. A saturated "
                 "success@5 would mean the pack is not harder than the paraphrase board."
             ),
         }
@@ -334,12 +361,13 @@ if __name__ == "__main__":
     ap.add_argument("--write-corpus", action="store_true")
     ap.add_argument("--no-write", action="store_true")
     ap.add_argument("--out", default="")
+    ap.add_argument("--depth", default="high", choices=("basic", "high", "max"))
     args = ap.parse_args()
     if args.write_corpus:
         print(f"wrote {write_corpus()}")
         if args.no_write:
             raise SystemExit(0)
-    res = run()
+    res = run(depth=args.depth)
     print(render(res))
     if not args.no_write:
         from bench_stamp import write_json
