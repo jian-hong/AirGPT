@@ -5,7 +5,7 @@
  * sends what the person presses; it stores nothing. Text from Crew is only ever set as
  * text, or goes through the same cleaner as chat replies.
  *
- * window.AirHelpers = { open(helperId), hand(text), repeats(text) }
+ * window.AirHelpers = { open(helperId), hand(text), repeats(text), where() }
  */
 (function(){
   'use strict';
@@ -108,14 +108,16 @@
       later(id&&d.busy?1500:id?8000:12000);
     }).catch(function(e){
       if(!here()||id!==current||(e&&e.message==='auth'))return;
-      if(!shown)page().replaceChildren(el('h2',{text:'Helpers'}),el('p',{class:'hint',role:'alert',text:e.message}),btn('Try again',function(){return open(id)}));
+      var crew=window.AirSuite?AirSuite.crew():'';
+      if(!shown)page().replaceChildren(el('h2',{text:'Helpers'}),el('p',{class:'hint',role:'alert',text:e.message}),
+        el('div',{class:'hp-acts'},crew?toCrew(crew,'Open Crew','primary'):null,btn('Try again',function(){return open(id)})));
       later(15000);
     });
   }
   /* Someone is writing an answer in a card: draw the news after that. */
   function answering(){var a=document.activeElement;return !!(a&&a.matches&&a.matches('.hp-wait input')&&a.value)}
   function badge(d){
-    var n=(d.asks||[]).length+(d.questions||[]).length;
+    var n=(d.asks||[]).length+(d.questions||[]).length+(d.jobs?d.jobs.needs_you:0);
     document.querySelectorAll('.hp-badge').forEach(function(b){b.textContent=n||'';b.hidden=!n;b.setAttribute('aria-label',n+' waiting for you')});
   }
 
@@ -127,7 +129,7 @@
         shown='';return refresh();
       });
     },'primary'));
-    if(d.url&&d.state!=='off')acts.push(el('a',{class:'btn',href:d.url+'/app',target:'_blank',rel:'noopener',text:'Open Netie Crew'}));
+    if(d.url&&d.state!=='off')acts.push(toCrew(d.url+'/app','Open Netie Crew'));
     acts.push(btn('Check again',function(){shown='';return refresh()}));
     return el('div',{class:'hp-note',role:'status'},el('p',{text:d.message}),el('div',{class:'hp-acts'},acts));
   }
@@ -141,6 +143,9 @@
     if(works){
       kids.push(needBox(had,plan));
       if(d.asks.length||d.questions.length)kids.push(el('h3',{text:'Waiting for you'}),el('div',{class:'hp-list'},d.asks.map(askCard),d.questions.map(questionCard)));
+      if(d.jobs&&d.jobs.shown.length)kids.push(
+        el('div',{class:'hp-head'},el('h3',{text:'Jobs'}),el('a',{href:d.url+'/app#/jobs',target:'_blank',rel:'noopener',text:d.jobs.all>d.jobs.shown.length?'All '+d.jobs.all+' in Crew':'Open in Crew'})),
+        el('div',{class:'hp-list'},d.jobs.shown.map(function(j){return jobRow(d,j)})));
       if(d.schedules.length)kids.push(el('h3',{text:'On a schedule'}),el('div',{class:'hp-list'},d.schedules.map(planRow)));
       kids.push(el('h3',{text:'Your helpers'}));
       kids.push(d.helpers.length?el('div',{class:'hp-list'},d.helpers.map(helperRow)):el('p',{class:'hint',text:'None yet. Write a sentence above and one is made for you.'}));
@@ -242,6 +247,15 @@
       btn('Run now',function(){return ask('POST',path+'/run',{}).then(function(){toast(p.name+' is running.');return open(p.helper_id)})}),
       btn('Delete',function(){if(!confirm('Delete the schedule "'+p.name+'"? The helper and its reports stay.'))return;return ask('DELETE',path).then(again)}));
   }
+  /* A job of Crew: what it is and how far it is. Everything else about it is done there. */
+  var JOB={planning:'Planning',plan:'Plan ready',waiting:'Waiting',working:'Working',checking:'Checking',needs_you:'Needs you',ready:'Ready',failed:'Not finished'};
+  function jobRow(d,j){
+    var steps=j.of&&j.state!=='planning'?(j.done?j.done+' of '+j.of+(j.of===1?' step':' steps'):j.of+(j.of===1?' step':' steps')):'';
+    return el('a',{class:'hp-row hp-job',href:d.url+'/app#/'+j.open,target:'_blank',rel:'noopener',title:'Open in Crew'},
+      el('span',{class:'hp-main'},el('b',{text:j.title}),el('small',{},el('span',{class:'hp-state','data-is':j.state,text:JOB[j.state]||''}),[steps,j.now||j.why].filter(Boolean).map(function(t){return ' \u00b7 '+t}).join(''))),
+      el('span',{class:'hp-open','aria-hidden':'true'}));
+  }
+  function toCrew(url,text,kind){return el('a',{class:'btn'+(kind?' '+kind:''),href:url,target:'_blank',rel:'noopener',text:text})}
   function helperRow(h){
     var line=h.busy?(h.now||'Working')+'…':h.last_message||h.job||'';
     return el('div',{class:'hp-row'},el('span',{class:'hp-dot'+(h.busy?' on':''),'aria-hidden':'true'}),
@@ -286,8 +300,36 @@
     return el('div',{class:'hp-said'},i.text?rich(i.text):null,did.length?el('ul',{class:'hp-did'},did):null,files(d,i));
   }
 
-  /* ---------- from a chat: give this to a helper, now or on a schedule ---------- */
+  /* ---------- from a chat: give this to a helper, now or on a schedule ----------
+     Crew on this PC, without a sign-in, takes it from here. Anywhere else the person gives it there, as themselves: Crew's own
+     box opens with the words in it and a link back. Nothing is sent before they press. */
+  var way=null;
+  function box(text){
+    var to=window.AirSuite?AirSuite.jobAddress(text):'';
+    if(to)return to;
+    var crew=window.AirSuite&&AirSuite.crew()||(way&&way.url?way.url+'/app':'');
+    return crew?crew+'#/jobs'+(text?'?new='+encodeURIComponent(text)+'&from=airgpt':''):'';
+  }
+  function where(){
+    if(way&&Date.now()-way.at<60000)return Promise.resolve(way);
+    var listed=!!(window.AirSuite&&AirSuite.crew()&&!AirSuite.down('crew'));
+    return ask('GET','/state').catch(function(){return {}}).then(function(d){
+      var works=d.state==='ready'||d.state==='no_model';
+      way={at:Date.now(),url:d.url||'',box:!(works&&d.here)&&(listed||(!!d.url&&(works||d.state==='signin')))};
+      if(way.box)document.querySelectorAll('.msg-hand.on').forEach(function(b){b.classList.remove('on');b.textContent='Give to a helper';b.setAttribute('aria-label','Give to a helper')});
+      return way;
+    });
+  }
   function hand(text,helperId,timed){
+    text=String(text||'').trim();
+    if(helperId)return dialog(text,helperId,timed);
+    return where().then(function(w){
+      if(!w.box)return dialog(text,'',timed);
+      if(Array.from(text).length>4000)return toast('That is too long for one job. Shorten it to 4,000 characters.');
+      location.assign(box(text));
+    });
+  }
+  function dialog(text,helperId,timed){
     var dlg=el('dialog',{class:'hp-dialog','aria-labelledby':'hpDlgT'});
     var what=el('textarea',{rows:'3',maxlength:'4000','aria-label':'What should be done'});what.value=String(text||'').trim();
     var who=el('select',{'aria-label':'Helper'},el('option',{value:'',text:'My assistant'}));
@@ -330,11 +372,11 @@
     return dlg;
   }
 
-  window.AirHelpers={open:open,hand:hand,repeats:repeats};
+  window.AirHelpers={open:open,hand:hand,repeats:repeats,where:where};
   if(window.AirUI)window.AirUI.addMsgAction(function(m,isAi){
     if(isAi||m.kind!=='text'||window.AirUI.shareAcl()||!m.text)return '';
-    var r=repeats(m.text);
+    var r=repeats(m.text)&&!(way&&way.box);
     return '<button type="button" class="msg-fork msg-hand'+(r?' on':'')+'" aria-label="'+(r?'Do this on a schedule':'Give to a helper')+'" title="A helper does this now or on a schedule" onclick="event.stopPropagation();AirHelpers.handMsg('+Number(m.id)+')">'+(r?'Do this on a schedule':'Give to a helper')+'</button>';
   });
-  window.AirHelpers.handMsg=function(id){var m=null;try{m=msgById(id)}catch(e){}hand(m?m.text:'')};
+  window.AirHelpers.handMsg=function(id){var m=typeof msgById!=='undefined'?msgById[id]:null;return m&&hand(m.text)};
 })();
