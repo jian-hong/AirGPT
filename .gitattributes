@@ -1,3 +1,5 @@
 # Vendored browser libraries are checked byte for byte (tests/test_ui_vendor.py), so git must
 # not change their line endings on Windows.
 ui/vendor/** -text
+# The same for the copy from Netie Crew (tests/test_suite_bar.py).
+ui/netie-bar/** -text

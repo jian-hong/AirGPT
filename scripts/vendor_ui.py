@@ -25,6 +25,7 @@ LIBS = [
     ("monaco-editor", "0.52.2", "MIT", "monaco/", "monaco/LICENSE"),
     ("@fontsource-variable/dm-sans", "5.3.1", "OFL-1.1", "fonts/dm-sans", "fonts/OFL-dm-sans.txt"),
     ("@fontsource/ibm-plex-mono", "5.3.2", "OFL-1.1", "fonts/ibm-plex-mono", "fonts/OFL-ibm-plex-mono.txt"),
+    ("@fontsource-variable/inter", "5.3.2", "OFL-1.1", "fonts/inter", "fonts/OFL-inter.txt"),
 ]
 OURS = {"VENDOR.json", "fonts/fonts.css"}  # written here, not taken from a package
 

@@ -568,9 +568,9 @@ class LegalStatusAndAcceptTest(LegalBase):
         self.assertFalse(clipdrop._is_host_only_write("POST", "/api/legal/accept/x"))
         self.assertFalse(clipdrop._is_host_only_path("/api/legal/status"))
         self.assertFalse(clipdrop._is_host_only_path("/api/legal/accept"))
-        # D12 did not drop a prefix. The closed set is 28 after the integration's
-        # later routes (bundle, space, import, push, crew) joined S1-02's three.
-        self.assertEqual(len(clipdrop._HOST_ONLY_PREFIXES), 28)
+        # D12 did not drop a prefix. The closed set is 29 after the integration's
+        # later routes (bundle, space, import, push, crew, suite) joined S1-02's three.
+        self.assertEqual(len(clipdrop._HOST_ONLY_PREFIXES), 29)
         self.assertIn("/api/push/", clipdrop._HOST_ONLY_PREFIXES)
         for prefix in ("/api/export", "/api/input-notes", "/api/netie", "/api/bundle"):
             self.assertIn(prefix, clipdrop._HOST_ONLY_PREFIXES)

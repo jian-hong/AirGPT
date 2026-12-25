@@ -75,7 +75,7 @@
     var doc=document;
     var isMac=/Mac|iPhone|iPad/i.test(navigator.platform||navigator.userAgent||'');
     var MOD=isMac?'⌘':'Ctrl';
-    var THEMES=[['glass','Liquid Glass'],['classyblack','Classy Black'],['light','Light'],['dark','Dark flat']];
+    var THEMES=[['auto','As this computer'],['light','Light'],['dark','Dark'],['glass','Dark glass'],['classyblack','Classy Black']];
 
     var rootEl,panel,input,list,status,backBtn,titleEl;
     var isOpen=false,mode='commands',lastFocus=null,shown=[],active=0,chats=[],chatsState='idle',chatsSeq=0;
@@ -90,6 +90,7 @@
     }
     function bodyHas(c){return doc.body.classList.contains(c)}
     function curTheme(){
+      if(window.AirTheme&&window.AirTheme.chosen()==='auto')return 'auto';
       var b=doc.body.classList;
       return b.contains('theme-light')?'light':b.contains('theme-classyblack')?'classyblack':b.contains('theme-dark')?'dark':'glass';
     }

@@ -36,6 +36,7 @@
     cite-ground (all off). `/data/` Range 206/416. Open in Space host-only.
 11. **Dec 2026.** Helpers page = Netie Crew :8020 (`crew_link.py`), tried with a
     stand-in model only. LTX-2 :8041. Real keys and phone not tried.
+    Switcher and one look with Crew: `suite_bar.py`, `ui/netie.css`.
 
 ## Next
 

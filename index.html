@@ -10,6 +10,8 @@
 <link rel="icon" type="image/png" href="/ui/icon-192.png"/>
 <link rel="apple-touch-icon" href="/ui/icon-180.png"/>
 <script src="/ui/sanitize.js"></script>
+<script src="/ui/theme.js"></script>
+<script src="/ui/netie-bar/netie-bar.js"></script>
 <link rel="stylesheet" href="/OpenIDE/ui/openide.css"/>
 <!-- Materials, type scale, and the reduced-motion / transparency / contrast rules.
      The reduced-motion block carries !important because it has to beat inline styles;
@@ -36,15 +38,18 @@
 <link rel="stylesheet" href="/ui/icons.css"/>
 <link rel="stylesheet" href="/ui/menu.css"/>
 <link rel="stylesheet" href="/ui/helpers.css"/>
+<link rel="stylesheet" href="/ui/netie.css"/>
 <link rel="stylesheet" href="/ui/vendor/katex/katex.min.css"/>
 </head>
 <body>
+<script>AirTheme.put(AirTheme.chosen())</script>
 <div class="backdrop" id="backdrop" onclick="closeSide()"></div>
 <div class="shell" id="shell">
   <header class="topbar">
     <button type="button" class="menu-btn" id="menuBtn" title="Show or hide the left panel" aria-label="Menu" onclick="toggleSideCollapsed()">
       <svg class="air-ico" aria-hidden="true"><use href="/ui/icons.svg#i-menu"></use></svg>
     </button>
+    <netie-switch id="netieSwitch" here="airgpt"></netie-switch>
     <div class="brand brand-exit" id="brandHome" title="AirGPT — vault + Cortex" onclick="onBrandClick(event)">
       <span class="brand-mark" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -622,10 +627,11 @@
           <div class="settings-section">
             <h4>Theme</h4>
             <select id="setTheme" aria-label="Theme" class="side-search" style="width:100%;margin:6px 0 0" onchange="applyTheme(this.value)">
-              <option value="glass" selected>Liquid Glass (default)</option>
-              <option value="classyblack">Classy Black</option>
+              <option value="auto" selected>As this computer (default)</option>
               <option value="light">Light</option>
-              <option value="dark">Dark flat</option>
+              <option value="dark">Dark</option>
+              <option value="glass">Dark glass</option>
+              <option value="classyblack">Classy Black</option>
             </select>
           </div>
         </div>
@@ -3029,16 +3035,13 @@ async function fetchJson(path,opts={}){
   return r.json();
 }
 function applyTheme(t){
-  t=t||'glass';
-  document.body.classList.remove('theme-dark','theme-classyblack','theme-light');
-  if(t==='dark')document.body.classList.add('theme-dark');
-  else if(t==='classyblack')document.body.classList.add('theme-classyblack');
-  else if(t==='light')document.body.classList.add('theme-light');
+  t=t||'auto';
+  AirTheme.put(t);
   localStorage.setItem('airgpt_theme',t);
   const sel=$('setTheme');if(sel)sel.value=t;
   layoutComposerChrome();
 }
-function applySavedTheme(){applyTheme(localStorage.getItem('airgpt_theme')||'glass')}
+function applySavedTheme(){applyTheme(AirTheme.chosen())}
 applySavedTheme();
 applyPlaceholder();
 updateProjectBtn();
@@ -14390,6 +14393,7 @@ async function bootApp(force){
   appReady=true;
   await ensureLegalGate();
   hideLogin();
+  if(window.AirSuite)AirSuite.start();
   initMermaid();
   applyPhoneClientUi();
   initBannerPrefs();
@@ -14517,6 +14521,7 @@ async function tryQrAutoLogin(){
 <script src="/ui/voice.js"></script>
 <script src="/ui/snippets.js"></script>
 <script src="/ui/palette.js"></script>
+<script src="/ui/suite.js"></script>
 <script src="/ui/helpers.js"></script>
 <script>
 /* ---- BYO Key Vault popup (data: GET /api/keyvault · save: POST /api/settings) ---- */

@@ -83,16 +83,35 @@ def call(method: str, path: str, body: dict | None = None, timeout: float = 12.0
         raise CrewError("Something else is answering on Crew's port.", 502, "not_crew") from None
 
 
+def needs() -> int | None:
+    """How many things in Crew stand still until this person answers: Crew's own count. None when it cannot say."""
+    try:
+        got = call("GET", "/suite", timeout=2.0)
+    except CrewError:
+        return None
+    apps = got.get("apps") if isinstance(got, dict) else None
+    n = next((a.get("needs") for a in apps if isinstance(a, dict) and a.get("id") == "crew"), None) if isinstance(apps, list) else None
+    return n if type(n) is int and 0 <= n < 100_000 else None
+
+
 # -- what the page asks for -------------------------------------------------------------------
 
 
+def _on_this_pc(address: str) -> bool:
+    host = (urlsplit(address).hostname or "").lower()
+    try:
+        return host == "localhost" or ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def state() -> dict[str, Any]:
-    """Can helpers work right now, and if not, the one thing to do about it."""
+    """Can helpers work right now, and if not, the one thing to do about it. ``here``: Crew is on this PC."""
     try:
         here = url()
     except CrewError as e:
-        return {"state": e.state, "message": str(e), "url": ""}
-    out: dict[str, Any] = {"state": "ready", "message": "", "url": here}
+        return {"state": e.state, "message": str(e), "url": "", "here": False}
+    out: dict[str, Any] = {"state": "ready", "message": "", "url": here, "here": _on_this_pc(here)}
     try:
         health = call("GET", "/health")
         if not isinstance(health, dict) or "chosen" not in health:
@@ -119,9 +138,44 @@ def _helper(row: dict[str, Any]) -> dict[str, Any]:
     return {k: row.get(k) for k in ("id", "name", "job", "color", "last_message", "last_at", "busy", "now", "needs_you", "questions", "routines")}
 
 
+#: Crew's states of a job that is still on somebody's desk. The ones that wait for the person come first.
+_OPEN_JOBS = ("needs_you", "ready", "plan", "failed", "working", "checking", "planning", "waiting")
+_JOB_PAGE = re.compile(r"[a-z]{2,20}/[A-Za-z0-9_-]{1,64}")
+JOBS_SHOWN = 5
+
+
+def _job(row: Any) -> dict[str, Any] | None:
+    """One line of Crew's board: what it is, how far it is and which page of Crew it opens."""
+    if not isinstance(row, dict) or row.get("state") not in _OPEN_JOBS:
+        return None
+    key, title, far = row.get("id"), row.get("title"), row.get("progress")
+    if not (isinstance(key, str) and re.fullmatch(r"[\w-]{1,64}", key) and isinstance(title, str) and title.strip()):
+        return None
+    done, of = (far.get("done"), far.get("all")) if isinstance(far, dict) else (0, 0)
+    if not (type(done) is int and type(of) is int and 0 <= done <= of < 100):
+        done = of = 0
+    said = {k: row[k][:200] if isinstance(row.get(k), str) else "" for k in ("now", "why")}
+    page = row.get("open")
+    return {"id": key, "title": title[:200], "state": row["state"], **said, "done": done, "of": of,
+            "open": page if isinstance(page, str) and _JOB_PAGE.fullmatch(page) else "jobs"}
+
+
+def jobs() -> dict[str, Any] | None:
+    """The jobs that are not finished. None when this Crew has no board."""
+    try:
+        got = call("GET", "/jobs")
+    except CrewError:
+        return None
+    rows = got.get("jobs") if isinstance(got, dict) else None
+    if not isinstance(rows, list):
+        return None
+    shown = sorted((j for j in map(_job, rows) if j), key=lambda j: _OPEN_JOBS.index(j["state"]))
+    return {"shown": shown[:JOBS_SHOWN], "all": len(rows), "needs_you": sum(j["state"] == "needs_you" for j in shown)}
+
+
 def overview() -> dict[str, Any]:
     out = state()
-    out.update(helpers=[], schedules=[], asks=[], questions=[])
+    out.update(helpers=[], schedules=[], asks=[], questions=[], jobs=None)
     if out["state"] not in ("ready", "no_model"):
         return out
     rows = call("GET", "/bots")
@@ -132,12 +186,14 @@ def overview() -> dict[str, Any]:
     with ThreadPoolExecutor(max_workers=6) as pool:
         plans = pool.map(lambda i: (i, call("GET", f"/bots/{i}/routines")), timed)
         chats = pool.map(lambda i: (i, call("GET", f"/bots/{i}/chat")), stuck)
+        board = pool.submit(jobs)
         out["schedules"] = [{**p, "helper_id": i, "helper": names[i]} for i, plan in plans for p in plan]
         out["asks"] = [{**a, "helper_id": i, "helper": names[i]} for i, chat in chats for a in chat.get("asks") or []]
         try:
             out["search"] = bool((call("GET", "/web/state").get("search") or {}).get("ready"))
         except CrewError:
             out["search"] = False
+        out["jobs"] = board.result()
     out["schedules"].sort(key=lambda p: (not p["enabled"], p["next_run"] or ""))
     out["questions"] = [q for q in call("GET", "/questions") if q.get("space_id") in names and q.get("state") == "open"]
     return out

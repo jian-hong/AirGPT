@@ -1,0 +1,162 @@
+/* One look with the other Netie apps: the grounds, the ink, the one green, the type and the shapes of Netie Crew.
+   The values are the tokens of its ui/look.css (tests/test_netie_look.py holds them). The older sheets stay as they are;
+   this one comes after them and gives their names the shared values. Sizes: 12, 13, 14, 15, 20, 28 and nothing between.
+   Classy Black keeps its own colours and takes only the type and the shapes. */
+:root{
+  --nt-ground:#111413;--nt-sheet:#171a19;--nt-lift:#1c201f;--nt-raise:#212524;--nt-ink:#eceeed;--nt-mute:#9aa19f;--nt-line:#262b29;--nt-line-2:#363c3a;
+  --nt-main:#5cc9b2;--nt-fill:#117564;--nt-fill-2:#14836f;--nt-on-fill:#fff;--nt-soft:#1b322c;--nt-mine:#1b3d34;
+  --nt-ask:#f2c46c;--nt-ask-soft:#2f2613;--nt-ask-line:#63501f;--nt-ask-dot:#f5b041;--nt-bad:#f3a29a;--nt-good:#83d6aa;
+  --nt-scrim:rgb(2 8 6/.55);--nt-shade:0 0 0 1px var(--nt-line-2),0 16px 40px -8px rgb(0 0 0/.6);
+  --airgpt-font:"Inter Crew",-apple-system,"PingFang SC","Microsoft YaHei UI","Noto Sans CJK SC",system-ui,sans-serif;
+  --airgpt-text-xs:12px;--airgpt-radius:7px;--airgpt-radius-composer:12px;--airgpt-radius-composer-top:10px;
+}
+body.theme-light{
+  --nt-ground:#f6f7f6;--nt-sheet:#fff;--nt-lift:#fff;--nt-raise:#f3f5f4;--nt-ink:#1a1d1c;--nt-mute:#646b69;--nt-line:#ebedec;--nt-line-2:#d8dcda;
+  --nt-main:#0d6b5c;--nt-fill:#0d6b5c;--nt-fill-2:#0a5a4d;--nt-on-fill:#fff;--nt-soft:#d9ebe6;--nt-mine:#d9ebe6;
+  --nt-ask:#7d4b00;--nt-ask-soft:#fbeed4;--nt-ask-line:#e4c284;--nt-ask-dot:#f5b041;--nt-bad:#a02a2a;--nt-good:#17623e;
+  --nt-scrim:rgb(14 24 21/.3);--nt-shade:0 0 0 1px var(--nt-line-2),0 12px 32px -8px rgb(20 28 25/.18);
+}
+/* The names of the older sheets. The page is a sheet that lies on the ground, as in Crew. */
+:root,body.theme-light,body.theme-dark{
+  --airgpt-background:var(--nt-sheet);--airgpt-card:var(--nt-lift);--airgpt-muted:var(--nt-mute);--airgpt-accent:var(--nt-fill);--airgpt-border:var(--nt-line-2);
+  --airgpt-ring:var(--nt-main);--airgpt-success:var(--nt-good);--airgpt-warning:var(--nt-ask);--airgpt-destructive:var(--nt-bad);
+  --bg:var(--nt-sheet);--surface:var(--nt-lift);--surface2:var(--nt-raise);--line:var(--nt-line-2);--text:var(--nt-ink);--muted:var(--nt-mute);
+  --accent:var(--nt-fill);--accent-fg:var(--nt-on-fill);--send-bg:var(--nt-fill);--send-fg:var(--nt-on-fill);--composer-pill:var(--nt-lift);--bump-pill:var(--nt-raise);
+  --shadow-soft:none;--code-bg:var(--nt-raise);--code-fg:var(--nt-ink);
+}
+body.theme-classyblack{--accent-fg:#0a0a0a;--send-fg:#0b0b0c;--nt-main:#e8e0d4;--nt-soft:rgba(232,224,212,.16)}
+
+body{letter-spacing:-.006em}
+:where(button,input,select,textarea){font-family:inherit}
+:where(a){color:var(--nt-main)}
+:is(.cortex-page,.projects-page) h2,.center-empty h2{font-size:20px;font-weight:600;letter-spacing:-.018em}
+::selection{background:var(--nt-soft)}
+:focus-visible{outline:2px solid var(--nt-main);outline-offset:2px}
+:is(.url-box,.legal-links a:hover){color:var(--nt-main)}
+
+/* ---- the switcher at the top left ---- */
+#netieSwitch[data-on]{flex:none;position:relative;z-index:2}
+body:not(.openide-mode):not(.openforge-mode) #netieSwitch[data-on]+.brand{flex:0 1 auto}
+body:not(.openide-mode):not(.openforge-mode) #netieSwitch[data-on]+.brand .brand-mark{display:none}
+@media(max-width:900px){
+  /* The logo says Netie, so the name says which app this is. */
+  body:not(.openide-mode):not(.openforge-mode) #netieSwitch[data-on]+.brand>div{display:block}
+  #netieSwitch[data-on]+.brand :is(.brand-tier,small){display:none}
+}
+
+/* ---- the frame ---- */
+body:not(.theme-classyblack) .shell{background:var(--nt-ground)}
+body:not(.theme-classyblack) :is(.topbar,.side){background:none;border-color:transparent;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
+body:not(.theme-classyblack) .main{background:var(--bg)}
+@media(min-width:1101px){
+  body:not(.theme-classyblack) .app{padding:0 8px 8px 0}
+  body:not(.theme-classyblack) .main{border:1px solid var(--nt-line-2);border-radius:12px}
+  body:not(.theme-classyblack) .app.side-collapsed{padding-left:8px}
+}
+
+/* ---- type: names are words, not capitals; nothing is under 12 ---- */
+:is(.side-section-hdr,.timeline-label,.h-day,.category-group .project-hdr.cat,.hub-mini-sec,.center-empty .hero-brand,.center-empty .projects-label,.invite-card .inv-kicker,
+  .conn-card h3,.settings-section h4,#settingsModal .settings-section h4,.mem-sec h4,.mem-panel-hdr .mem-engine,.project-rail .pr-block h4,.proj-recents-block h3,.project-recents h3,
+  .chat-titlebar-badge,.dd-label,.dd-sec,.cortex-card h3,.hub-node-label,.hub-mini-hdr h3,.access-pop-title,.hub-drawer-k,.usage-table th,.day-sum h3,.plens-block h3,
+  .rag-source-tile .st-kind,.rag-chunk-card .ck-meta,.snippet-card .sn-kicker,.rag-about-text .rag-about-sources .lab,.pal-title,.side-nav .nav-label,.side-nav .nav-item :is(.soon-badge,.nav-beta)){
+  text-transform:none!important;letter-spacing:0!important;font-size:13px!important;font-weight:500!important}
+:is(.hint,.brand small,.ai-switch-label,.pal-hint,.meta,.legal-links a,.sess-rel,.sess-preview,.sess-gen,.hist-day-hdr small,.side-section-hdr small,.nav-view-more,
+  .day span,.gen-note,.dev,.dev>span:last-child,.hub-mini-row .hub-role,.project-recent-row small,.invite-card p,.connect-path-row button,.session-item .sess-actions button,
+  .rag-source-tile .st-meta,.rag-ask-hint,.rag-ask-scope-chip,.mem-item .mem-actions-row button){font-size:12px!important}
+.side-section-hdr small{font-weight:400!important}
+@media(min-width:761px){.msg .meta button{font-size:12px}}   /* a phone shows these as pictures */
+:is(.body,.ai-block,.composer textarea){font-size:15px}
+.brand h1{font-size:15px;font-weight:600;color:var(--nt-ink)}
+
+/* ---- buttons, fields, switches ---- */
+.btn{border-radius:7px;font-size:13px;background:var(--surface)}
+:where(body:not(.openide-mode)) .btn{min-height:32px}   /* OpenIDE is dense */
+:where(input){accent-color:var(--nt-fill)}
+.btn:hover:not(:disabled){background:var(--surface2)}
+.btn.primary{border-color:var(--accent);background:var(--accent);color:var(--accent-fg)}
+:is(.cortex-page,.project-pick-actions,.proj-compose-row,.proj-modal-actions,.rag-mem-actions,#settingsModal .modal-actions) .btn{border-radius:7px!important}
+body:not(.theme-classyblack) .btn.primary:hover:not(:disabled){background:var(--nt-fill-2)}
+.menu-btn,.qr-btn{border-radius:7px!important;box-shadow:none!important}
+body:not(.theme-classyblack) :is(.menu-btn,#settingsBtn,#bgTasksTopBtn){border-color:transparent;background:none;color:var(--nt-mute)}
+body:not(.theme-classyblack) :is(.menu-btn,#settingsBtn,#bgTasksTopBtn):hover{background:var(--nt-raise);color:var(--nt-ink)}
+body:not(.theme-classyblack) .ai-switch-track{border-color:transparent;background:var(--nt-line-2)}
+body:not(.theme-classyblack) .ai-switch-track.on{background:var(--nt-fill)}
+@media(pointer:coarse){   /* there the track is drawn by a layer behind the button (touch.css) */
+  body:not(.theme-classyblack) #aiSwitchBtn::before{border-color:transparent;background:var(--nt-line-2)}
+  body:not(.theme-classyblack) #aiSwitchBtn.on::before{background:var(--nt-fill)}
+}
+body:not(.theme-classyblack) :is(.ai-switch-thumb,.ai-switch-track.on .ai-switch-thumb){background:#fff}
+.tier-free{width:auto;height:auto;border:0;font-size:12px;font-weight:500;letter-spacing:0;color:var(--muted)}
+:is(.pal-keys,.pal-hint-btn) kbd{border:0;background:none;box-shadow:none;font:500 12px/1 var(--sans);color:var(--muted);padding:0 1px}
+
+/* ---- the menu at the left ---- */
+.side-nav .nav-item,.nav-chats-row .nav-item{border-radius:7px;font-size:14px;min-height:32px;padding-top:6px;padding-bottom:6px}
+body:not(.theme-classyblack) .side-nav .nav-item:not(.on){color:var(--nt-mute)}
+body:not(.theme-classyblack) .side-nav .nav-item:hover{color:var(--nt-ink);background:var(--nt-raise)}
+body:not(.theme-classyblack) .side-nav .nav-item.on{color:var(--nt-ink);background:var(--nt-lift);box-shadow:0 0 0 1px var(--nt-line-2)}
+body:not(.theme-classyblack) .side-nav{border-bottom-color:var(--nt-line)}
+.side-collapse-btn{box-shadow:none}
+body.theme-light .side-collapse-btn{opacity:1}
+.hist-day{border-color:transparent!important}
+body:not(.theme-classyblack) .session-item.on{background:var(--nt-lift)!important;border-color:var(--nt-line-2)!important;box-shadow:none!important}
+.session-item{border-radius:7px}
+
+/* ---- the first page ---- */
+.center-empty :is(.hero-title,.project-ask-ready .hero-title),.center-empty.project-focus .hero-title{font-size:28px;font-weight:600;letter-spacing:-.018em}
+.center-empty :is(.hero-sub,.qotd){color:var(--muted)!important}
+.center-empty .invite-section{align-self:center}
+.invite-card,.proj-page-card,.cortex-card,.apps-hub-card,.mp-card,.project-card{border-radius:10px;border-color:var(--line);background:var(--surface);box-shadow:none}
+body:not(.theme-classyblack) .netie-hero{padding:0 0 4px;border:0;background:none;box-shadow:none}
+body:not(.theme-classyblack) .netie-hero::before,body:not(.theme-classyblack) .netie-hero::after{content:none}
+.ah-actions .btn{border-radius:7px!important}
+.invite-card .inv-ico{border-radius:7px;border-color:transparent;background:var(--surface2)}
+.invite-card h3{font-size:14px;color:var(--text)}
+.invite-card p{font-size:13px!important}
+
+.hp-main b{font-weight:500}
+
+/* ---- the message box ---- */
+body:not(.theme-classyblack) .composer{background:linear-gradient(180deg,transparent,var(--bg) 28%)}
+body:is(.theme-light,.theme-dark) .composer-chrome{border-color:var(--line);box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
+body:is(.theme-light,.theme-dark) .composer-chrome::before,body:is(.theme-light,.theme-dark) .project-dd-btn::before{content:none}
+body:is(.theme-light,.theme-dark) .composer-chrome:focus-within{border-color:var(--nt-main);box-shadow:none}
+body:is(.theme-light,.theme-dark) .composer button.project-dd-btn{border-radius:10px 10px 0 0!important;border-color:var(--line)!important;border-bottom-color:transparent!important;box-shadow:none;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+.composer button:not(.project-dd-btn){border-radius:7px}
+body:not(.theme-classyblack) .composer button:not(.project-dd-btn,.send,.on){background:none!important;border-color:transparent!important}
+body:not(.theme-classyblack) .composer button:not(.project-dd-btn,.send,.on,:disabled){color:var(--nt-mute)!important}
+body:not(.theme-classyblack) .composer button:disabled{opacity:.65!important}
+body:not(.theme-classyblack) .composer button:not(.project-dd-btn,.send):hover{color:var(--nt-ink)!important;background:var(--nt-raise)!important}
+body:not(.theme-classyblack) .composer .send{background:var(--nt-fill);color:var(--nt-on-fill);box-shadow:none}
+body:not(.theme-classyblack) .composer .send:hover{background:var(--nt-fill-2);transform:none}
+
+/* ---- messages ---- */
+:is(.body,.ai-block) a,.ai-block a{color:var(--nt-main);border-bottom-color:var(--nt-soft)}
+body:is(.theme-light,.theme-dark) .body{border-radius:12px;box-shadow:none;border-color:var(--line);background:var(--surface)}
+body:not(.theme-classyblack) .msg.me .body{border-color:transparent;border-radius:12px 12px 4px 12px;background:var(--nt-mine)}
+
+/* ---- what floats ---- */
+body:not(.theme-classyblack) .modal{background:var(--nt-scrim);-webkit-backdrop-filter:none;backdrop-filter:none}
+body:not(.theme-classyblack) #settingsModal .settings-cursor .sc-nav{background:var(--nt-ground)}
+body:not(.theme-classyblack) #settingsModal .settings-cursor .sc-nav-item.on{background:var(--nt-lift);box-shadow:0 0 0 1px var(--nt-line-2);font-weight:500}
+body:not(.theme-classyblack) .modal-box{border:0;border-radius:12px!important;background:var(--nt-sheet);box-shadow:var(--nt-shade)!important}
+body:not(.theme-classyblack) .project-pick-box{border:0;border-radius:12px;background:var(--nt-sheet);box-shadow:var(--nt-shade)}
+body:not(.theme-classyblack) .project-pick-card{border-color:var(--nt-line-2);border-radius:10px;background:var(--nt-lift)}
+body:not(.theme-classyblack) .project-pick-card:hover{background:var(--nt-raise)}
+body:not(.theme-classyblack) .project-pick-card.on{border-color:var(--nt-main);background:var(--nt-lift);box-shadow:none}
+body:not(.theme-classyblack) :is(.project-pick-box h3,.project-pick-card h4){color:var(--nt-ink)}
+body:is(.theme-light,.theme-dark) :is(.project-dd-menu,.model-dd-menu,.group-by-menu,.ctools-menu:not(.inline),.search-filter-dd,.access-pop,.plus-menu){border:0!important;border-radius:12px;background:var(--nt-lift)!important;box-shadow:var(--nt-shade)!important}
+body:is(.theme-light,.theme-dark) :is(.composer .project-dd-menu,.composer .model-dd-menu,.group-by-menu) button.on{border-color:transparent!important;background:var(--nt-raise)!important;color:var(--nt-ink)!important;box-shadow:none!important}
+body:is(.theme-light,.theme-dark) .plus-menu button{border-color:transparent;border-radius:7px;background:var(--nt-raise)}
+body:not(.theme-classyblack) .plus-menu .pm-check{color:var(--nt-main)}
+body:not(.theme-classyblack) .pal-panel{border:0;background:var(--nt-sheet);box-shadow:var(--nt-shade)}
+body:not(.theme-classyblack) .pal-root{--pa-raise:var(--nt-raise);--pa-sel:var(--nt-raise)}
+.pal-item.active{box-shadow:none}
+.pal-input:focus,.pal-input:focus-visible{outline-color:var(--nt-main)!important;border-color:var(--nt-main)!important}
+.pal-foot{font-size:12px}
+.hp-dialog::backdrop{background:var(--nt-scrim,rgb(14 24 21/.4))}
+
+@media(max-width:760px){
+  .center-empty :is(.hero-title,.project-ask-ready .hero-title),.center-empty.project-focus .hero-title{font-size:20px}
+  .center-empty :is(.hero-sub,.qotd){font-size:14px}
+}
+@media(min-width:561px) and (max-width:900px){.center-empty .invite-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
