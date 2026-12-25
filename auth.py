@@ -100,8 +100,11 @@ def _bind_scope(tok: str, scope: dict) -> None:
     try:
         _update_acl_map(lambda acl_map: acl_map.__setitem__(tok, scope))
     except Exception:
-        _tokens.pop(tok, None)
-        _save_tokens()
+        # Under the lock, or a reload by another request between the removal and the
+        # save writes the token back (tests/test_auth_token_lock.py).
+        with _tokens_lock:
+            _tokens.pop(tok, None)
+            _save_tokens()
         raise
 
 
@@ -266,8 +269,9 @@ def verify_token(token: str | None) -> bool:
     if not exp:
         return False
     if time.time() > exp:
-        _tokens.pop(token, None)
-        _save_tokens()
+        with _tokens_lock:
+            _tokens.pop(token, None)
+            _save_tokens()
         return False
     return True
 
@@ -490,8 +494,9 @@ def revoke_token(token: str) -> dict:
     if not token:
         return {"ok": False, "error": "token required"}
     _revoked_tokens.add(token)
-    _tokens.pop(token, None)
-    _save_tokens()
+    with _tokens_lock:
+        _tokens.pop(token, None)
+        _save_tokens()
     if (DATA_DIR / "token_session_acl.json").is_file():
         try:
             _update_acl_map(lambda acl_map: acl_map.pop(token, None))
