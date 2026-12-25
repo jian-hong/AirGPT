@@ -334,3 +334,13 @@ sits next to its files. `ui/vendor/VENDOR.json` lists the sha256 of every file;
   sha256 `6e618344335cc436ffd25deba4f4cb5a60ca6c3a4832e67f236ca43922f74eea`
 - `fonts/ibm-plex-mono-latin-ext-400-normal.woff2`
   sha256 `7ba7a2b0f611cda114878d9412ed356481ee5232c7b188ac2fad4d01dd6c4263`
+
+### @fontsource-variable/inter 5.3.2 (OFL-1.1)
+
+- Upstream: rsms/inter
+- Copyright 2016 The Inter Project Authors
+- Licence text: `ui/vendor/fonts/OFL-inter.txt`
+- `fonts/inter-latin-ext-wght-normal.woff2`
+  sha256 `8bfb02595f5ea5b0869793008207c2b3cd9f8bebb4760c53f761c23c5d80b110`
+- `fonts/inter-latin-wght-normal.woff2`
+  sha256 `7607354f1c7c3affaa83d5efbc70b35528d5f4a9d2976f5537c21a5ffc9caa90`

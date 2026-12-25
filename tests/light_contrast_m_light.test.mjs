@@ -52,7 +52,8 @@ test("light theme: project-pick modal, Needs setup chip and Vertex hints read at
   assert.deepEqual(bad, [], JSON.stringify(got));
 });
 
-test("dark theme: the same places keep exactly the colours they had at the base commit", async () => {
+// The dark look moved on purpose when it took the colours of the other Netie apps (ui/netie.css), and was written down again.
+test("dark theme: the same places keep exactly the colours that are written down", async () => {
   const page = await load("");
   const cs = await page.evaluate((sels) => Object.fromEntries(sels.concat(["#box", "#cardOn", "#card2"]).map((s) => { const c = getComputedStyle(document.querySelector(s)); return [s, [c.color, c.backgroundColor, c.borderColor, c.opacity].join("|")]; })), SELS);
   const want = JSON.parse(fs.readFileSync(new URL("fixtures/m_light_dark_styles.json", import.meta.url), "utf8"));
