@@ -144,6 +144,62 @@ def test_the_overview_gathers_schedules_and_what_waits(crew):
     assert [q["id"] for q in got["questions"]] == ["dd0001"]
 
 
+def _job(i, state, **more):
+    return {"id": i, "title": f"Job {i}", "goal": "secret goal", "state": state, "now": "", "why": "", "progress": {"done": 1, "all": 3}, "open": f"jobs/{i}", "steps": [{"brief": "long"}], **more}
+
+
+def test_jobs_are_shown_by_who_has_to_move(crew):
+    crew.say[("GET", "/crew/jobs")] = (200, {"jobs": [
+        _job("a1", "done"), _job("a2", "working", now="Writer is reading late.csv"), _job("a3", "needs_you", why="A question"), _job("a4", "stopped"),
+        _job("a5", "ready"), _job("a6", "plan"), _job("a7", "failed", why="The file is not there")], "counts": {"needs_you": 1}})
+    got = c.overview()["jobs"]
+    assert [j["id"] for j in got["shown"]] == ["a3", "a5", "a6", "a7", "a2"] and got["all"] == 7 and got["needs_you"] == 1
+    assert got["shown"][-1] == {"id": "a2", "title": "Job a2", "state": "working", "now": "Writer is reading late.csv", "why": "", "done": 1, "of": 3, "open": "jobs/a2"}
+    assert "secret" not in json.dumps(got) and "brief" not in json.dumps(got), "only what one line needs"
+
+
+def test_a_board_that_is_odd_long_or_not_there(crew):
+    assert c.overview()["jobs"] is None, "a Crew from before Jobs has none to show"
+    odd = [None, 3, "x", {}, {"id": 5, "state": "working"}, _job("b1", "exploded"), _job("b2", ["working"]), _job("b3", "working", title=None), _job("b/../4", "working", open="x")]
+    bad = [_job(f"c{n}", "working", open=o, progress=p, title="T" * 5000, now={"a": 1}) for n, (o, p) in enumerate([
+        ("javascript:alert(1)", None), ("//evil.example", {"done": "1", "all": True}), ("jobs/../../x", {"done": 9, "all": 3}), (7, [1]), ("jobs/ok?x=1#y", {"done": -1, "all": 10**9})])]
+    crew.say[("GET", "/crew/jobs")] = (200, {"jobs": odd + bad, "counts": {"needs_you": "many"}})
+    got = c.overview()["jobs"]
+    assert [(j["id"], j["open"], j["done"], j["of"], j["now"]) for j in got["shown"]] == [(f"c{n}", "jobs", 0, 0, "") for n in range(5)]
+    assert all(len(j["title"]) == 200 for j in got["shown"]) and got["needs_you"] == 0
+    crew.say[("GET", "/crew/jobs")] = (200, {"jobs": [_job(f"d{n}", "working") for n in range(200)], "counts": {}})
+    got = c.overview()["jobs"]
+    assert len(got["shown"]) == c.JOBS_SHOWN and got["all"] == 200
+    for answer in ([], {"jobs": {"a": 1}}, "x", None):
+        crew.say[("GET", "/crew/jobs")] = (200, answer)
+        assert c.overview()["jobs"] is None
+    crew.say[("GET", "/crew/jobs")] = (500, {"detail": "no"})
+    assert c.overview()["jobs"] is None and c.overview()["state"] == "ready", "the rest of the page stays"
+
+
+def test_the_number_beside_crew_is_crews_own(crew, monkeypatch):
+    crew.say[("GET", "/crew/suite")] = (200, {"apps": [{"id": "dms", "needs": 9}, {"id": "crew", "needs": 3}]})
+    assert c.needs() == 3
+    for apps in ([], [{"id": "crew"}], [{"id": "crew", "needs": True}], [{"id": "crew", "needs": "3"}], [{"id": "crew", "needs": -1}], [None, 4], {"id": "crew"}, None):
+        crew.say[("GET", "/crew/suite")] = (200, {"apps": apps})
+        assert c.needs() is None, apps
+    crew.say[("GET", "/crew/suite")] = (401, {"detail": "Sign in"})
+    assert c.needs() is None
+    monkeypatch.setenv("AIRGPT_CREW_URL", "https://example.com")
+    assert c.needs() is None
+
+
+def test_whether_crew_is_on_this_pc(crew, monkeypatch):
+    """Work goes to a Crew on this PC from here. Anywhere else the person gives it there, as themselves."""
+    assert c.state()["here"] is True
+    monkeypatch.setattr(c, "call", lambda *a, **k: {"chosen": {"path": "direct"}, "routines_on": True})
+    for url, here in (("http://localhost:8020", True), ("http://[::1]:8020", True), ("http://192.168.1.9:8806", False), ("http://nas.local:8806", False), ("https://nas.tail1.ts.net", False)):
+        monkeypatch.setenv("AIRGPT_CREW_URL", url)
+        assert c.state()["here"] is here, url
+    monkeypatch.setenv("AIRGPT_CREW_URL", "https://example.com")
+    assert c.state()["here"] is False
+
+
 WEEK = ["mon", "tue", "wed", "thu", "fri"]
 
 

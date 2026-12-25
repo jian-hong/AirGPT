@@ -152,6 +152,10 @@ def start(app_id: str) -> dict[str, Any]:
     env = os.environ.copy()
     for k, v in (app.get("env") or {}).items():
         env[str(k)] = str(v)
+    if app_id == "crew":  # its page "Netie apps" fills the list that AirGPT's switcher reads
+        import suite_bar
+
+        env.setdefault("CREW_SUITE_FILE", str(suite_bar.file()))
 
     try:
         creationflags = 0

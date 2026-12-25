@@ -5555,6 +5555,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/crew" or path.startswith("/api/crew/"):
             return self._crew(path)
+        if path == "/suite.json":
+            # The Netie apps for the switcher. Over a public tunnel none of them can be reached, so none is told.
+            import suite_bar
+            if not _is_trusted_host(self.headers.get("Host", "")):
+                return self._json(200, suite_bar.NOTHING)
+            return self._json(200, suite_bar.answer(_is_host_request(self.headers, self.client_address[0])))
         if path == "/api/establish":
             return self._handle_establish()
         if path == "/api/push/pending":
