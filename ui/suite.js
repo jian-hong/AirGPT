@@ -42,7 +42,6 @@
       if(d.same)return toast('AirGPT has this list already.');
       var dlg=make('dialog','hp-dialog'),head=make('h3','','Use these Netie apps?'),rows=make('div','hp-list'),acts=make('div','hp-acts'),yes=make('button','btn primary','Use them'),no=make('button','btn','Cancel');
       head.id='swOffer';dlg.setAttribute('aria-labelledby','swOffer');yes.type=no.type='button';
-      dlg.tabIndex=-1;dlg.autofocus=true;dlg.style.outline='none'; // a list may come from anywhere: Enter alone does not take it
       d.apps.forEach(function(a){
         var row=make('div','hp-row'),main=make('div','hp-main');
         main.append(make('b','',a.name),make('small','',a.url.replace(/^https?:\/\//,'').replace(/\/$/,'')));row.append(main);rows.append(row);
@@ -53,7 +52,8 @@
         send(apps,true).then(function(){dlg.close();toast('Your Netie apps are behind the green tile.');return bar.refresh()}).catch(function(e){yes.disabled=false;toast(e.message)});
       });
       acts.append(yes,no);dlg.append(head,rows,acts);dlg.addEventListener('close',function(){dlg.remove()});
-      document.body.append(dlg);dlg.showModal();
+      dlg.tabIndex=-1;dlg.style.outline='none';
+      document.body.append(dlg);dlg.showModal();dlg.focus(); // a list may come from anywhere: Enter alone does not take it
     }).catch(function(e){if(!e||e.message!=='auth')toast((e&&e.message)||'That did not work.')});
   }
   function take(){
